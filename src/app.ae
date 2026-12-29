@@ -346,6 +346,9 @@ App has {
         self.exporter = Some(work.start_export(work.Export(copy self.want, w, h, kind, Lengths[self.length], Rates[self.rate], move file)))
     }
 
+    // Whether something is being exported, with the newest news
+    export is_exporting(edit self): bool { self.look_after_jobs(); self.exporter.is_some() }
+
     look_after_jobs(edit self) {
         var path: String?? = None
         if self.chooser is Some(edit job) { path = job.take() }

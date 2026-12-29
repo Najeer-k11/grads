@@ -73,7 +73,7 @@ export run() ! ui.WindowError {
     s.click(572.0, 450.0)
     s.click(589.0, 496.0)
     s.click(720.0, 570.0)
-    s.wait(1800)
+    s.wait(60)
     let film = s.inputs.len
     // Another one, which is still being made when the window closes
     s.click(720.0, 570.0)
@@ -103,13 +103,16 @@ export run() ! ui.WindowError {
         if n == saved { seen = Some(("Save writes a file", files.saved_looks().len == 1)); kept = copy a.want }
         if n == dice { seen = Some(("the dice make another look", a.want != kept)) }
         if n == again { seen = Some(("a saved look opens as it was", a.want.text() == kept.text())) }
-        if n == film { seen = Some(("a film is exported", files.names_in(system.films_folder()).any(f => f.ends_with(".webm")))) }
+        // However long this computer needs for it. A film counts when it is whole.
+        if n == film { for _ in 0..<6000 { if not a.is_exporting() { break }; time.sleep(20.ms) } }
+        if n == film { seen =  Some(("a film is exported", not a.is_exporting() and files.names_in(system.films_folder()).any(f => f.ends_with(".webm")))) }
         if seen is Some(x) { print("{if x.1 { "ok  " } else { "BAD " }} {x.0}"); if not x.1 { bad += 1 } }
         if n == count { a.quit() }
     }
     try made.save("{system.pictures_folder()}/check.png")
-    let one = files.names_in(system.films_folder()).len == 1
+    let films = files.names_in(system.films_folder()).len
+    let one = films == 1
     print("{if one { "ok  " } else { "BAD " }} closing during an export leaves no half film")
-    if not one { bad += 1 }
+    if not one { print("     there are {films} films instead of 1"); bad += 1 }
     print(if bad == 0 { "all of it works" } else { "{bad} did not work" })
 }
