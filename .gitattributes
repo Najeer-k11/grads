@@ -1,0 +1,4 @@
+# Grads is written in AETHER, which GitHub doesn't know. It leaves out all
+# `.ae` files, and what is left (shaders and tools) would look like the
+# languages of the app. So it shows none, instead of wrong ones.
+* -linguist-detectable

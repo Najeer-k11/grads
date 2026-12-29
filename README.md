@@ -5,6 +5,7 @@ written in [AETHER](https://github.com/Najeer-k11/aether-lang) and follows the
 idea of Pryzm Studio; its shaders, colors and presets are its own.
 
 [![Test](https://github.com/Najeer-k11/grads/actions/workflows/test.yml/badge.svg)](https://github.com/Najeer-k11/grads/actions/workflows/test.yml)
+[![Written in AETHER](https://img.shields.io/badge/written_in-AETHER-F97316)](https://github.com/Najeer-k11/aether-lang)
 
 ![The studio: presets on the left, the picture in the middle, its settings on the right](docs/colors.jpg)
 
