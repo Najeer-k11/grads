@@ -14,8 +14,8 @@ place() { eval "$(xdotool getwindowgeometry --shell "$window")"; echo "$1: $X,$Y
 import -window "$window" "$2"
 place start; x=$X y=$Y wide=$WIDTH
 
-# Between the shapes and "Share" there is nothing to click on.
-xdotool mousemove $((X + 640)) $((Y + 20)) mousedown 1; sleep 0.5
+# Next to "Effects" there is nothing to click on.
+xdotool mousemove $((X + 320)) $((Y + 20)) mousedown 1; sleep 0.5
 for n in 1 2 3 4 5; do xdotool mousemove_relative -- 12 8; sleep 0.1; done
 xdotool mouseup 1; sleep 2; place "moved by its title"
 [ "$X" != "$x" ] && [ "$Y" != "$y" ] || { echo "it didn't move"; exit 1; }

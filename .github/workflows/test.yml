@@ -13,7 +13,7 @@ permissions:
 
 env:
   # The version of AETHER that Grads is built with
-  AETHER_VERSION: fa8f21270f95d69a206e0c8e45030c530cc57235
+  AETHER_VERSION: 867c6bcef16f57bcffab1a6986bde69836fbf8ec
   ZIG: zig-x86_64-linux-0.17.1
   ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
 
