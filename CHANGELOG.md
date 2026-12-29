@@ -1,5 +1,16 @@
 # Changes
 
+## 0.1.1 (2026-12-29)
+
+- New colors: dark metal and warm light instead of black and orange, with a logo to match.
+
+| | |
+|---|---|
+| `grads.exe` | for Windows 10 and 11, one file that needs no installation |
+| `grads-linux-x86_64.tar.gz` | for Linux, needs SDL 3.4 or newer, as in Ubuntu 26.04 and Arch |
+
+The notes of [0.1.0](https://github.com/Najeer-k11/grads/blob/main/CHANGELOG.md#010-2026-12-29) say what each of them needs.
+
 ## 0.1.0 (2026-12-29)
 
 The first release.
