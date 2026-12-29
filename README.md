@@ -12,6 +12,18 @@ idea of Pryzm Studio; its shaders, colors and presets are its own.
 |---|---|
 | ![Light rays behind fluted glass, in blue](docs/effects.jpg) | ![The color picker, open over a violet and teal gradient](docs/picker.jpg) |
 
+On Windows and on Linux desktops with titles, Grads draws the title of its
+window itself:
+
+![Grads on Windows, with its own buttons at the top right](docs/windows.jpg)
+
+## Get it
+
+[Download it](https://github.com/Najeer-k11/grads/releases/latest): `grads.exe`
+for Windows, or the archive for Linux, which goes into `~/.local`:
+
+    tar xzf grads-linux-x86_64.tar.gz -C ~/.local --strip-components=1
+
 ## Build it
 
     git clone https://github.com/Najeer-k11/aether-lang
@@ -27,9 +39,10 @@ idea of Pryzm Studio; its shaders, colors and presets are its own.
     grads --render a.look out.png 3840 2160
     grads --render a.look out.mp4 1920 1080 8
 
-The scripts look for the language in `../aether-lang` and `../langE`, or in
-`$AETHER`. It has to be the version that `.github/workflows/test.yml` names, or
-a newer one. Needed besides that: a C compiler, SDL3, `ffmpeg` for films and
+Instead of the repository of AETHER, a
+[release](https://github.com/Najeer-k11/aether-lang/releases) from 0.2.0 on is
+enough: `$AETHER` says where it is unpacked. Then the compiler doesn't have to
+be built first. Needed besides that: a C compiler, SDL3, `ffmpeg` for films and
 photos, `zenity` for choosing a photo, `wl-clipboard` for pasting one.
 
 ### For Windows

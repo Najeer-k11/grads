@@ -1,10 +1,14 @@
 # Builds Grads for Linux and Windows, and lets it click through itself on both.
 # There are no graphics cards here, so the processor draws.
+#
+# For a tag such as v0.1.0 it also publishes both, if all of that works. The
+# number has to be the one in aether.toml, and CHANGELOG.md needs a part for it.
 name: Test
 
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -12,8 +16,9 @@ permissions:
   contents: read
 
 env:
-  # The version of AETHER that Grads is built with
-  AETHER_VERSION: 867c6bcef16f57bcffab1a6986bde69836fbf8ec
+  # The finished compiler that Grads is built with, from the releases of AETHER
+  AETHER_URL: https://github.com/Najeer-k11/aether-lang/releases/download/v0.2.0/aether-linux-x86_64.tar.gz
+  AETHER_SHA256: 4335bce9fdec9a1d7644142569521f2740f7cbedeb208ae06f7bced844ce4ddd
   ZIG: zig-x86_64-linux-0.17.1
   ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
 
@@ -28,20 +33,19 @@ jobs:
       - name: Get what it needs
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git clang libc6-dev libsdl3-dev libfreetype-dev libharfbuzz-dev \
+          apt-get install -y --no-install-recommends ca-certificates curl git clang libc6-dev libsdl3-dev libfreetype-dev libharfbuzz-dev \
             libfontconfig-dev libfribidi-dev libwayland-dev fonts-noto-core ffmpeg mesa-vulkan-drivers xvfb openbox xdotool imagemagick
       - uses: actions/checkout@v7
         with:
           path: grads
-      - uses: actions/checkout@v7
-        with:
-          repository: Najeer-k11/aether-lang
-          ref: ${{ env.AETHER_VERSION }}
-          path: langE
+      - name: Get AETHER
+        run: |
+          curl -fsSL --retry 3 -o aether.tar.gz "$AETHER_URL"
+          echo "$AETHER_SHA256  aether.tar.gz" | sha256sum -c
+          tar xzf aether.tar.gz
       - name: Build
         run: |
-          clang -std=gnu2x -O1 -fwrapv -fno-strict-aliasing -w -o aetherc langE/bootstrap/aetherc.c -lm
-          AETHER_LIBRARY=$PWD/langE/compiler/std ./aetherc build grads -o grads/grads-linux
+          aether/bin/aetherc build grads -o grads/grads-linux
       - name: Click through it
         working-directory: grads
         run: |
@@ -58,6 +62,19 @@ jobs:
         with:
           name: shots-linux
           path: grads/shots
+      - name: Pack it
+        run: |
+          mkdir -p pack/bin pack/share/applications pack/share/icons/hicolor/scalable/apps pack/share/doc/grads
+          cp grads/grads-linux pack/bin/grads
+          sed "s|HOME/.local/bin/||" grads/grads.desktop > pack/share/applications/grads.desktop
+          cp grads/icon.svg pack/share/icons/hicolor/scalable/apps/grads.svg
+          cp grads/LICENSE grads/README.md pack/share/doc/grads/
+          mv pack grads-pack && tar czf grads-linux-x86_64.tar.gz --transform 's|^grads-pack|grads|' grads-pack
+      - uses: actions/upload-artifact@v7
+        with:
+          name: grads-linux
+          path: grads-linux-x86_64.tar.gz
+          if-no-files-found: error
 
   windows-exe:
     runs-on: ubuntu-latest
@@ -66,15 +83,16 @@ jobs:
       - uses: actions/checkout@v7
         with:
           path: grads
-      - uses: actions/checkout@v7
-        with:
-          repository: Najeer-k11/aether-lang
-          ref: ${{ env.AETHER_VERSION }}
-          path: langE
+      - name: Get AETHER
+        run: |
+          curl -fsSL --retry 3 -o aether.tar.gz "$AETHER_URL"
+          echo "$AETHER_SHA256  aether.tar.gz" | sha256sum -c
+          tar xzf aether.tar.gz
       - uses: actions/cache@v5
         with:
           path: ~/.cache/aether/windows
-          key: windows-${{ hashFiles('langE/tools/windows.sh') }}-${{ env.ZIG }}
+          key: windows-${{ env.AETHER_SHA256 }}-${{ env.ZIG }}
+          restore-keys: windows-
       - name: Get zig
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/zig.tar.xz" "https://ziglang.org/download/0.17.1/$ZIG.tar.xz"
@@ -82,7 +100,7 @@ jobs:
           tar xf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/$ZIG" >> "$GITHUB_PATH"
           command -v ninja || { sudo apt-get update && sudo apt-get install -y ninja-build; }
-      - run: grads/build-windows.sh
+      - run: AETHER=$PWD/aether grads/build-windows.sh
       - uses: actions/upload-artifact@v7
         with:
           name: grads-windows
@@ -122,3 +140,28 @@ jobs:
         with:
           name: shots-windows
           path: shots
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: grads-*
+          path: files
+          merge-multiple: true
+      - name: Publish
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          grep -qx "version = \"$version\"" aether.toml || { echo "aether.toml has another version"; exit 1; }
+          awk -v start="## $version" 'index($0, "## ") == 1 { on = $0 == start || index($0, start " ") == 1; next } on' CHANGELOG.md > notes.md
+          grep -q . notes.md || { echo "CHANGELOG.md says nothing about $version"; exit 1; }
+          cd files
+          sha256sum * > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --verify-tag --title "Grads $version" --notes-file ../notes.md
