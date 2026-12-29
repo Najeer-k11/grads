@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Grads
+Comment=A studio for gradients and backgrounds
+Exec=HOME/.local/bin/grads %f
+Icon=grads
+Categories=Graphics;
+StartupWMClass=grads

@@ -1,0 +1,81 @@
+// A studio for backgrounds and gradients.
+//
+//     grads                                      the window
+//     grads file.look                            the same, with a saved look
+//     grads --render file.look out.png 3840 2160 only writes a picture
+//                                                or a film: .mp4, .av1.mp4 or .webm, and its seconds
+//     grads --measure                            uses itself, and says how smooth that was
+//     grads --check                              clicks through itself, and says what works
+//     grads --picture out.png                    a picture of the window, for tests
+import std.{env, fs, task, time, ui}
+import std.ui.{Point, Input}
+import grads.{app, check, engine, look, system, tour, work}
+import grads.app.App
+import grads.look.Look
+import grads.tour.Tour
+
+load(file: str): Look {
+    let text = fs.read_text(file) catch { _ -> { eprint("can't read {file}"); return app.first_look() } }
+    if look.read(text) is Some(l) { return copy l }
+    eprint("{file} is not a look")
+    app.first_look()
+}
+
+main() ! ui.WindowError {
+    system.prepare()
+    var words = Vec[String].new()
+    for a in env.args().skip(1) { words.push(String.from(a)) }
+    let first: str = if words.is_empty() { "" } else { words[0].as_str() }
+
+    if first == "--render" {
+        if words.len < 5 { eprint("grads --render file.look out.png width height"); return }
+        if not engine.prepare() { eprint("there is no display"); return }
+        let (width, height) = (parse[u32](words[3]) else 1920, parse[u32](words[4]) else 1080)
+        let file = copy words[2]
+        let kind: work.Kind = if file.ends_with(".av1.mp4") { Av1 } else if file.ends_with(".mp4") { Mp4 } else if file.ends_with(".webm") { Webm } else { Png }
+        let seconds: u32 = if words.len > 5 { parse[u32](words[5]) else 8 } else { 8 }
+        let exporter = work.start_export(work.Export(load(words[1]), width, height, kind, seconds, 30, move file))
+        while exporter.news.recv() is Some(n) {
+            when n {
+                Part(_) -> {}
+                Done(made) -> print(made)
+                Failed(why) -> eprint(why)
+            }
+        }
+        return
+    }
+
+    if first == "--check" { try check.run(); return }
+
+    let measure = first == "--measure"
+    if first == "--picture" {
+        var studio = App.new(if words.len > 3 { load(words[3]) } else { app.first_look() })
+        // The painter needs some time between the frames.
+        let count = 260
+        var inputs = Vec[Input].new()
+        for _ in 0..<count { inputs.push(Input()) }
+        var n = 0
+        let what: String = if words.len > 2 { copy words[2] } else { String.new() }
+        let made = try ui.picture(1440, 900, inputs) {
+            n += 1
+            tour.pose(edit studio, what, n)
+            studio.frame()
+            time.sleep(6.ms)
+            if n == count { studio.quit() }
+        }
+        try made.save(words[1])
+        return
+    }
+
+    var studio = App.new(if first.is_empty() or measure { app.first_look() } else { load(first) })
+    var guide = Tour.new()
+    try ui.window("Grads", 1440, 900, own_title: true) {
+        ui.ask_before_closing()
+        studio.meter.begin()
+        if measure { guide.act(edit studio) }
+        studio.frame()
+        studio.meter.draw()
+        let times = studio.meter.end()
+        if measure { guide.note(times) }
+    }
+}

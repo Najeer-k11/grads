@@ -1,0 +1,1272 @@
+// The window: the state of the studio, and what happens in each frame.
+//
+// `want` is the look that was chosen, and `shown` is on its way there. The
+// painter draws `shown` on another thread, one picture at a time; the window
+// goes on meanwhile, and shows the newest one that is there.
+import std.{env, fs, task, thread, time, ui}
+import std.ui.{Rect, Point, Color, Font, KeyPress, gpu}
+import grads.{art, engine, files, look, motion, params, presets, system, work}
+import grads.art.Sign
+import grads.look.{Look, Stop}
+import grads.meter.Meter
+import grads.motion.{Spring, Lights}
+import grads.presets.Tile
+import grads.work.{Exporter, Painter}
+
+export type Page = Studio | Work
+Page can Eq, Copy, Debug
+
+// What is in front of everything else. `at` is the place that it belongs to.
+type Front =
+    | Nothing
+    | Options(n: usize, at: Rect)
+    | Picker(n: usize, at: Rect) // a setting, or `OfStop`
+    | Speed(at: Rect)
+    | Shapes(at: Rect)
+    | Export
+Front can Eq, Copy, Debug
+
+const OfStop: usize = 1000
+const Nobody: usize = 99999
+
+type Saved { file: String, look: Look }
+
+const Small: Font = Font(size: 12.0)
+const Normal: Font = Font(size: 12.5)
+const Strong: Font = Font(size: 13.0, weight: 600)
+const Gap: f32 = 8.0
+const Left: f32 = 244.0
+const Right: f32 = 268.0
+const Bar: f32 = 50.0
+const Buttons: f32 = 108.0  // of the window, if the system draws none
+const Row: f32 = 34.0
+
+// Name, width by height; 0 fills the window
+const Ratios: [(str, f32, f32); 14] = [
+    ("Fill", 0.0, 0.0), ("Square", 1.0, 1.0), ("6:5", 6.0, 5.0), ("5:4", 5.0, 4.0), ("4:3", 4.0, 3.0), ("3:2", 3.0, 2.0), ("16:9", 16.0, 9.0), ("2:1", 2.0, 1.0),
+    ("5:6", 5.0, 6.0), ("4:5", 4.0, 5.0), ("3:4", 3.0, 4.0), ("2:3", 2.0, 3.0), ("9:16", 9.0, 16.0), ("1:2", 1.0, 2.0)
+]
+const Quick: [usize; 5] = [0, 1, 10, 4, 6]
+const Sizes: [u32; 5] = [0, 1920, 2560, 3840, 7680] // of the longer side; 0 is as in the window
+const Kinds: [str; 4] = ["PNG", "MP4", "WebM", "AV1"]
+const Lengths: [u32; 4] = [4, 6, 8, 12]
+const Rates: [u32; 3] = [24, 30, 60]
+const Round: f32 = 12.0 // seconds for one round of an animation
+
+export type App {
+    export want: Look, shown: Look, last: Look, past: Vec[Look], future: Vec[Look]
+    gone: bool, painter: work.Painter?, sent: usize, back: usize, cost: f32, quality: f32, stale: bool
+    asked: (u32, u32), image: ui.Image?, before: ui.Image?, fade: Spring, fresh: usize
+    round: f64, export playing: bool, speed: f32
+    ratio: usize, stage: Rect, settled: bool
+    tiles: Vec[Tile], small: Map[usize, ui.Image], asking: usize
+    lights: Lights, export meter: Meter
+    export scroll: ui.Scroll, export props: ui.Scroll, works: ui.Scroll, jump: usize
+    open: Vec[bool], high: Vec[Spring], tops: Vec[f32]
+    nav: Spring, thin: bool, sides: Spring, page: Page, turn: Spring
+    front: Front, up: Spring, closing: bool, new_front: bool, grip: usize
+    held: usize, stop: usize, locked: bool
+    editing: (usize, String)?, edit_place: Rect
+    hue: (f32, f32, f32), square: (i32, ui.Image)?, hues: ui.Image?, strip: (Vec[Stop], ui.Image)?
+    chooser: thread.Job[String?]?
+    kind: usize, size: usize, length: usize, rate: usize, exporter: work.Exporter?, part: Spring, made: String
+    saved: Vec[Saved], loaded: bool
+    said: String, said_at: f64, chance: u32
+}
+
+App has {
+    export new(start: Look): App {
+        var open = Vec[bool].filled(false, len: params.Sections.len)
+        for n in [params.GradientSection, params.GlassSection, params.GrainSection] { open[n] = true }
+        var high = Vec[Spring].new()
+        for _ in params.Sections { high.push(Spring.new(0.0)) }
+        App(
+            copy start, copy start, copy start, Vec[Look].new(), Vec[Look].new(),
+            false, None, 0, 0, 0.004, 1.0, true,
+            (0, 0), None, None, Spring.new(1.0), 0,
+            0.0, false, 1.0,
+            0, Rect(0, 0, 0, 0), false,
+            presets.all(), Map[usize, ui.Image].new(), Nobody,
+            Lights.new(), Meter.new(),
+            ui.Scroll.new(), ui.Scroll.new(), ui.Scroll.new(), Nobody,
+            move open, move high, Vec[f32].filled(0.0, len: params.Sections.len),
+            Spring.new(1.0), false, Spring.new(1.0), Studio, Spring.new(0.0),
+            Nothing, Spring.new(0.0), false, false, 0,
+            Nobody, 0, false,
+            None, Rect(0, 0, 0, 0),
+            (0.0, 0.0, 0.0), None, None, None,
+            None,
+            0, 3, 2, 1, None, Spring.new(0.0), String.new(),
+            Vec[Saved].new(), false,
+            String.new(), -10.0, u32(system.stamp() % 1000000) + 1
+        )
+    }
+
+    say(edit self, text: str) {
+        self.said = String.from(text)
+        self.said_at = ui.seconds()
+        ui.animate()
+    }
+
+    // ---- Changing the look
+
+    // Remembers the look for undoing, once a change is finished.
+    commit(edit self) {
+        if self.want == self.last { return }
+        self.past.push(copy self.last)
+        if self.past.len > 200 { self.past.remove(0) }
+        self.future.clear()
+        self.last = copy self.want
+    }
+    export undo(edit self) {
+        self.commit()
+        if self.past.pop() is Some(l) { self.future.push(copy self.want); self.want = copy l; self.last = move l; self.stop = 0 }
+    }
+    export redo(edit self) {
+        if self.future.pop() is Some(l) { self.past.push(copy self.want); self.want = copy l; self.last = move l; self.stop = 0 }
+    }
+    export load(edit self, move l: Look) { self.want = move l; self.stop = 0; self.commit() }
+
+    // A tile was clicked. The one that is on already goes off, except for a gradient.
+    export choose(edit self, n: usize) {
+        let section = self.tiles[n].preset.section
+        let on = self.want.same_section(self.tiles[n].preset.look, section)
+        if on and section != params.GradientSection {
+            var off = look.plain()
+            off.set(params.GrainOn, 0.0)
+            self.want.take_section(off, section)
+        } else {
+            self.want.take_section(self.tiles[n].preset.look, section)
+            if section == params.GradientSection { self.stop = 0 }
+            self.open[section] = true
+            self.jump = section
+        }
+        self.commit()
+        ui.animate()
+    }
+
+    chance_of(edit self): f32 {
+        self.chance = self.chance.wrapping_mul(1664525).wrapping_add(1013904223)
+        var x = self.chance
+        x = (x ^ (x >> 16)).wrapping_mul(0x45D9F3B)
+        f32((x ^ (x >> 15)) % 100000) / 100000.0
+    }
+
+    export randomize(edit self) {
+        var l = look.plain()
+        l.photo = copy self.want.photo
+        for n in [params.Shape, params.Angle, params.Warp, params.Flow, params.Scale, params.Detail, params.Seed] {
+            let p = params.Params[n]
+            let c = self.chance_of()
+            l.set(n, p.low + (p.high - p.low + (if p.digits == 0 { 0.99 } else { 0.0 })) * c)
+        }
+        l.set(params.Shape, (self.chance_of() * 6.0).floor())
+        l.set(params.Warp, 0.1 + self.chance_of() * 0.9)
+        l.set(params.Scale, 0.6 + self.chance_of() * 1.2)
+        l.set(params.Detail, (self.chance_of() * 2.6).floor())
+        l.set(params.Flow, self.chance_of() * self.chance_of() * 0.7)
+        l.set(params.Contrast, 0.9 + self.chance_of() * 0.6)
+        if self.locked { l.stops = copy self.want.stops } else {
+            // Colors that are near each other on the wheel, from dark to light
+            let first = self.chance_of()
+            let wide = 0.08 + self.chance_of() * 0.42
+            let turned = self.chance_of() < 0.5
+            l.stops.clear()
+            for i in 0..<5 {
+                let at = f32(i) / 4.0
+                let light = if turned { 1.0 - at } else { at }
+                let c = of_hue(first + wide * at, (1.0 - light * light * 0.85) * (0.7 + 0.3 * self.chance_of()), 0.08 + 0.92 * light.pow(0.8))
+                l.stops.push(Stop(c.0, c.1, c.2, at))
+            }
+        }
+        // One or two effects over it
+        for _ in 0..<2 {
+            if self.chance_of() < 0.3 { continue }
+            let n = usize(self.chance_of() * f32(self.tiles.len - 1))
+            let s = self.tiles[n].preset.section
+            if s != params.GradientSection { l.take_section(self.tiles[n].preset.look, s) }
+        }
+        self.load(move l)
+    }
+
+    export reset(edit self) { self.load(first_look()); self.say("Back to the start") }
+
+    // ---- The painter
+
+    // Takes what has arrived, and orders what is needed next.
+    look_after_painter(edit self) {
+        if self.painter is None { self.painter = Some(work.start_painter()) }
+        var pictures = Vec[(usize, engine.Picture)].new()
+        var broken: String? = None
+        if self.painter is Some(p) {
+            // One small picture in each frame is enough, because each takes some time.
+            for _ in 0..<2 {
+                let Some(n) = p.news.try_recv() else { break }
+                when move n {
+                    Drawn(picture, number, time) -> {
+                        self.back = number
+                        let whole = time / (self.quality * self.quality).max(0.05)
+                        self.cost += (whole - self.cost) * 0.25
+                        pictures.push((Nobody, move picture))
+                    }
+                    SmallDrawn(picture, number) -> { pictures.push((number, move picture)) }
+                    NoPhoto(_) -> { broken = Some(String.from("This photo can't be read")) }
+                    Broken(why) -> { broken = Some(move why) }
+                }
+            }
+        }
+        if broken is Some(b) { self.say(b) }
+        for (n, p) in pictures {
+            let image = ui.Image.new(p.width, p.height, p.pixels)
+            if n == Nobody {
+                self.image = Some(move image)
+                if self.back >= self.fresh and self.fade.to < 1.0 { self.fade.to = 1.0 }
+            } else { self.small.insert(n, move image); self.asking = Nobody }
+        }
+    }
+
+    // The next look on the way to the one that is wanted
+    move_look(edit self) {
+        if self.shown == self.want { return }
+        var hard = self.shown.photo != self.want.photo
+        for n in 0..<params.Count { if self.shown.values[n] != self.want.values[n] and look.jumps(n) { hard = true } }
+        if hard {
+            // Where nothing is in between, the old picture fades away.
+            if self.fade.is_still() and self.image.is_some() {
+                self.before = self.image.take()
+                self.fade.jump(0.0)
+            }
+            self.fresh = self.sent + 1
+        }
+        let by = 1.0 - (-ui.delta() * (if self.held != Nobody { 34.0 } else { 11.0 })).exp()
+        self.shown.approach(self.want, by)
+        self.stale = true
+        ui.animate()
+    }
+
+    order_picture(edit self, place: Rect) {
+        let moving = self.playing or self.shown != self.want or self.held != Nobody or not self.settled
+        // While something moves, a picture must be done before the next frame.
+        let budget: f32 = 0.0058
+        let quality = if moving { (budget / self.cost.max(0.0001)).sqrt().min(1.0).max(0.5) } else { 1.0f32 }
+        let by = quality / ui.pixel()
+        let size = (u32((place.w * by).round().max(2.0)).min(8192), u32((place.h * by).round().max(2.0)).min(8192))
+        let different = size != self.asked and (self.settled or self.image is None)
+        if not (self.stale or different or self.playing) or self.sent != self.back { return }
+        if self.painter is Some(p) {
+            self.sent += 1
+            self.asked = size
+            self.quality = quality
+            self.stale = false
+            let seed = if self.playing { f32(((ui.seconds() * 24.0).floor()) % 240.0) } else { 0.0 }
+            p.orders.send(work.Order.Draw(copy self.shown, size.0, size.1, f32(self.round), seed, self.sent)) else { self.say("The graphics card has stopped") }
+        }
+    }
+
+    // A small picture, if it is there. Otherwise it is made soon, one at a time.
+    order_small(edit self, n: usize, l: Look, width: u32, height: u32, unit: f32) {
+        if self.asking != Nobody or self.small.contains(n) or self.image is None { return }
+        if self.painter is Some(p) {
+            self.asking = n
+            p.orders.send(work.Order.Small(copy l, width, height, unit, n)) else { }
+        }
+    }
+
+    // Ends all other threads first, because they use the card too.
+    export quit(edit self) {
+        self.gone = true
+        if self.exporter.take() is Some(e) {
+            let Exporter(news, job) = move e
+            drop(move news)
+            job.join()
+        }
+        if self.painter.take() is Some(p) {
+            let Painter(orders, news, job) = move p
+            drop(move orders)
+            drop(move news)
+            job.join()
+        }
+        ui.close()
+    }
+
+    // ---- Files
+
+    export paste(edit self) {
+        let text = ui.clipboard()
+        if look.read(text) is Some(l) { self.load(copy l); self.say("Pasted a look"); return }
+        if self.chooser is None { self.chooser = Some(thread.run(alone: true) { system.photo_from_clipboard() }) }
+    }
+    choose_photo(edit self) { if self.chooser is None { self.chooser = Some(thread.run(alone: true) { system.ask_for_photo() }) } }
+    export copy_look(edit self) {
+        ui.set_clipboard(self.want.text())
+        self.say("The look is on the clipboard. Ctrl+V loads it")
+    }
+    export save(edit self) {
+        let folder = files.looks_folder()
+        files.make_folder(folder)
+        let file = files.free_name(folder, "{system.stamp()}", "look")
+        let text = self.want.text()
+        fs.write(file, text.bytes()) catch { _ -> { self.say("The look can't be saved"); return } }
+        self.loaded = false
+        self.say("Saved in My work")
+    }
+    load_saved(edit self) {
+        if self.loaded { return }
+        self.loaded = true
+        self.saved.clear()
+        for n in 0..<400 { self.small.remove(2000 + n) }
+        for f in files.saved_looks() {
+            let text = fs.read_text(f) catch { _ -> continue }
+            if look.read(text) is Some(l) { self.saved.push(Saved(copy f, copy l)) }
+        }
+    }
+
+    // The size of a file, with the shape of the stage
+    file_size(self): (u32, u32) {
+        let shape = self.stage.w / self.stage.h.max(1.0)
+        let film = self.kind > 0
+        let long = Sizes[self.size].min(if film { 3840 } else { 7680 })
+        let (w, h) = if long == 0 { (self.stage.w / ui.pixel(), self.stage.h / ui.pixel()) } else if shape >= 1.0 { (f32(long), f32(long) / shape) } else { (f32(long) * shape, f32(long)) }
+        // Films need even numbers.
+        let even = (v: f32) => if film { u32((v / 2.0).round().max(1.0)) * 2 } else { u32(v.round().max(1.0)) }
+        (even(w), even(h))
+    }
+    export start_export(edit self) {
+        if self.exporter.is_some() { return }
+        let (w, h) = self.file_size()
+        let (kind, ending, folder) = when self.kind {
+            0 -> (work.Kind.Png, "png", system.pictures_folder())
+            1 -> (work.Kind.Mp4, "mp4", system.films_folder())
+            2 -> (work.Kind.Webm, "webm", system.films_folder())
+            else -> (work.Kind.Av1, "mp4", system.films_folder())
+        }
+        files.make_folder(folder)
+        let file = files.free_name(folder, "grads-{w}x{h}-{system.stamp()}", ending)
+        self.part.jump(0.0)
+        self.exporter = Some(work.start_export(work.Export(copy self.want, w, h, kind, Lengths[self.length], Rates[self.rate], move file)))
+    }
+
+    look_after_jobs(edit self) {
+        var path: String?? = None
+        if self.chooser is Some(edit job) { path = job.take() }
+        if path is Some(found) {
+            self.chooser = None
+            if found is Some(p) { self.want.photo = copy p; self.commit(); self.open[params.ImageSection] = true }
+        }
+        var done: Result = Going
+        if self.exporter is Some(e) {
+            if e.news.try_recv() is Some(n) {
+                when n {
+                    Part(p) -> { self.part.to = p }
+                    Done(file) -> { done = Result.Good(copy file) }
+                    Failed(why) -> { done = Result.Bad(copy why) }
+                }
+            }
+        }
+        when done {
+            Going -> {}
+            Good(file) -> {
+                self.exporter = None
+                self.part.to = 1.0
+                self.say("Saved {file}")
+                self.made = copy file
+            }
+            Bad(why) -> { self.exporter = None; self.say(why) }
+        }
+    }
+
+    // ---- Parts of the window that are used in several places
+
+    // Whether something in the page can be used now
+    free(self): bool = self.front == Nothing or self.closing
+
+    button(edit self, number: u64, place: Rect, what: Sign, name: str, active: bool, on: bool = true, strong: bool = false): bool {
+        let over = active and on and ui.hovered(place)
+        ui.not_title(place)
+        let light = self.lights.of(number, over)
+        let push = self.lights.of(number + 5000, over and ui.input().held)
+        let r = place.inset(push * 1.0)
+        let framed = not name.is_empty()
+        if strong { ui.fill(r, art.Ink.mix(ui.White, light).alpha(0.92 + 0.08 * light), radius: 7.0) } else {
+            ui.fill(r, art.Raised.mix(ui.White, 0.07 * light).alpha(if framed { 1.0 } else { 0.55 + 0.45 * light }), radius: 7.0)
+            ui.outline(r, art.Edge.mix(ui.White, 0.12 * light), radius: 7.0)
+        }
+        let ink = (if strong { art.Desk } else { art.Quiet.mix(art.Ink, if framed { 0.8 + 0.2 * light } else { 0.35 + 0.65 * light }) }).alpha(if on { 1.0 } else { 0.3 })
+        if framed {
+            let wide = ui.measure(name, Normal).x
+            let start = r.x + (r.w - wide - 20.0) / 2.0
+            art.sign(what, Point(start + 6.0, r.y + r.h / 2.0), ink)
+            art.at_middle(name, start + 20.0, r.y + r.h / 2.0, ink, Normal)
+        } else { art.sign(what, r.center(), ink) }
+        over and ui.input().pressed
+    }
+
+    switch(edit self, number: u64, place: Rect, on: bool, active: bool): bool {
+        let t = self.lights.of(number, on)
+        let over = active and ui.hovered(place.inset(-5.0))
+        let light = self.lights.of(number + 5000, over)
+        ui.fill(place, art.Edge.mix(ui.White, 0.08 * light).mix(art.Ink, t), radius: place.h / 2.0)
+        let r = place.h / 2.0 - 2.5
+        ui.circle(Point(place.x + place.h / 2.0 + (place.w - place.h) * t, place.y + place.h / 2.0), r, ui.White.mix(art.Desk, t))
+        over and ui.input().pressed
+    }
+
+    // A place for typing a value. Returns the text once it is finished.
+    typed(edit self, id: usize, place: Rect, text: str, active: bool): String? {
+        let mine = if self.editing is Some(e) { e.0 == id } else { false }
+        let over = active and ui.hovered(place)
+        let light = self.lights.of(u64(id) + 20000, over or mine)
+        ui.fill(place, art.Field.mix(ui.White, 0.04 * light), radius: 6.0)
+        ui.outline(place, art.Edge.mix(ui.White, 0.25 * (if mine { 1.0 } else { light * 0.4 })), radius: 6.0)
+        if over { ui.text_mouse() }
+        if not mine {
+            ui.draw_label(text, place, art.Ink, Normal)
+            if over and ui.input().pressed { self.editing = Some((id, String.from(text))); self.edit_place = place; ui.animate() }
+            return None
+        }
+        self.edit_place = place
+        var (entered, new) = (false, String.new())
+        if self.editing is Some(edit e) {
+            at(place) { entered = ui.field(edit e.1, name: "value{id}", focused: true, color: ui.Clear, ink: art.Ink, pad_x: 8.0, pad_y: (place.h - ui.measure("0", Normal).y) / 2.0, font: Normal) }
+            new = copy e.1
+        }
+        let gone = ui.input().pressed and not ui.hovered(place)
+        if ui.key_pressed(Escape) { self.editing = None; return None }
+        if entered or gone or ui.key_pressed(Tab) { self.editing = None; ui.animate(); return Some(move new) }
+        None
+    }
+
+    // Opens something in front of the page.
+    show(edit self, f: Front) {
+        self.front = f
+        self.closing = false
+        self.new_front = true
+        self.grip = 0
+        self.up.jump(0.0)
+        self.up.to = 1.0
+        ui.animate()
+    }
+    hide(edit self) { self.closing = true; self.up.to = 0.0; ui.animate() }
+
+    // ---- The effects on the left
+
+    draw_effects(edit self, box: Rect, active: bool) {
+        self.draw_panel(box, "Effects")
+        let area = Rect(box.x + 1.0, box.y + Bar, box.w - 2.0, box.h - Bar - 1.0)
+        var s = self.scroll
+        ui.scroll(edit s, area) { top =>
+            var y = top + 14.0
+            let pad: f32 = 16.0
+            let side = (area.w - pad * 2.0 - 3.0 * 10.0) / 4.0
+            var section = Nobody
+            var column = 0usize
+            for n in 0..<self.tiles.len {
+                let own = self.tiles[n].preset.section
+                if own != section {
+                    if section != Nobody {
+                        y += side + 18.0
+                        ui.fill(Rect(area.x + pad, y, area.w - pad * 2.0, 1.0), art.Edge)
+                        y += 16.0
+                    }
+                    section = own
+                    ui.draw_text(if own == params.GradientSection { "Gradients" } else if own == params.PatternSection { "Patterns" } else { params.SectionNames[own] }, Point(area.x + pad, y), art.Ink, Strong)
+                    y += 28.0
+                    column = 0
+                } else if column == 4 { column = 0; y += side + 10.0 }
+                let place = Rect(area.x + pad + f32(column) * (side + 10.0), y, side, side)
+                column += 1
+                if place.y > area.y + area.h + 300.0 or place.y + side < area.y - 300.0 { continue }
+                self.draw_tile(n, place, active)
+            }
+            y + side + 20.0 - top
+        }
+        self.scroll = s
+    }
+
+    draw_tile(edit self, n: usize, place: Rect, active: bool) {
+        let chosen = self.want.same_section(self.tiles[n].preset.look, self.tiles[n].preset.section)
+        let over = active and ui.hovered(place)
+        let light = self.lights.of(u64(n) + 100, over)
+        let mark = self.lights.of(u64(n) + 300, chosen)
+        let push = self.lights.of(u64(n) + 500, over and ui.input().held)
+        let r = place.inset(3.0 * mark - 1.5 * light * (1.0 - mark) + 1.5 * push)
+        if self.small.get(n) is Some(image) {
+            let seen = self.lights.of(u64(n) + 700, true)
+            art.cover(image, r, seen * (0.62 + 0.38 * light.max(mark)), 9.0)
+        } else {
+            ui.fill(r, art.Raised, radius: 9.0)
+            let t = copy self.tiles[n].shown
+            let across = u32((place.w / ui.pixel()).round())
+            self.order_small(n, t, across, across, self.tiles[n].unit)
+        }
+        if mark > 0.0 { ui.outline(place.inset(-0.5), art.Ink.alpha(mark), width: 2.0, radius: 11.0) }
+        if over and ui.input().pressed { self.choose(n) }
+    }
+
+    draw_panel(self, box: Rect, name: str) {
+        ui.fill(box, art.Panel, radius: 12.0)
+        ui.outline(box, art.Edge, radius: 12.0)
+        if name.is_empty() { return }
+        art.at_middle(name, box.x + 16.0, box.y + Bar / 2.0, art.Ink, Strong)
+        ui.fill(Rect(box.x + 1.0, box.y + Bar - 1.0, box.w - 2.0, 1.0), art.Edge)
+    }
+
+    // ---- The settings on the right
+
+    draw_props(edit self, box: Rect, active: bool) {
+        self.draw_panel(box, "Props")
+        let y = box.y + (Bar - 28.0) / 2.0
+        let end = box.x + box.w - self.beside(1.0)
+        if self.button(1001, Rect(end - 72.0, y, 28.0, 28.0), Undo, "", active, on: not self.past.is_empty() or self.want != self.last) { self.undo() }
+        if self.button(1002, Rect(end - 40.0, y, 28.0, 28.0), Redo, "", active, on: not self.future.is_empty()) { self.redo() }
+        let area = Rect(box.x + 1.0, box.y + Bar, box.w - 2.0, box.h - Bar - 1.0)
+        var s = self.props
+        if self.jump != Nobody {
+            // The section that was just changed comes into view.
+            let top = self.tops[self.jump]
+            if top < area.y or top > area.y + area.h * 0.6 { s.move_by(top - area.y - 12.0) }
+            self.jump = Nobody
+        }
+        ui.scroll(edit s, area) { top =>
+            var y = top + 4.0
+            for n in 0..<params.Sections.len {
+                self.tops[n] = y
+                y = self.draw_section(n, Rect(area.x + 16.0, y, area.w - 32.0, 0.0), area, active)
+            }
+            y + 24.0 - top
+        }
+        self.props = s
+    }
+
+    // Whether the effect of a section does something now
+    works(self, n: usize): bool {
+        let s = params.Sections[n]
+        if n == params.ImageSection { return not self.want.photo.is_empty() }
+        if n == params.OpticsSection { return self.want.values[params.Softness] > 0.0 or self.want.values[params.Aberration] > 0.0 }
+        if n == params.WavesSection and self.want.values[params.WavesPush] > 0.0 { return true }
+        n != params.GradientSection and self.want.values[s.first] > 0.5
+    }
+
+    // Returns where the next one starts.
+    draw_section(edit self, n: usize, at: Rect, area: Rect, active: bool): f32 {
+        let head = Rect(at.x, at.y, at.w, 44.0)
+        let over = active and ui.hovered(Rect(area.x, at.y, area.w, 44.0))
+        let light = self.lights.of(u64(n) + 1100, over)
+        let on = self.lights.of(u64(n) + 1130, self.works(n))
+        art.at_middle(params.SectionNames[n], head.x, head.y + 22.0, art.Ink.mix(ui.White, light), Strong)
+        if on > 0.0 { ui.circle(Point(head.x + ui.measure(params.SectionNames[n], Strong).x + 10.0, head.y + 22.5), 2.5 * on, art.Accent.alpha(on)) }
+        let turned = self.lights.of(u64(n) + 1160, self.open[n])
+        let (c, tip) = (Point(head.x + head.w - 6.0, head.y + 22.0), 2.0 - 4.0 * turned)
+        let ink = art.Quiet.mix(art.Ink, light)
+        ui.line(Point(c.x - 3.8, c.y - tip), Point(c.x, c.y + tip), ink, width: 1.4)
+        ui.line(Point(c.x, c.y + tip), Point(c.x + 3.8, c.y - tip), ink, width: 1.4)
+        if over and ui.input().pressed { self.open[n] = not self.open[n]; ui.animate() }
+
+        let high = self.high[n].step(20.0, fine: 0.2)
+        let body = Rect(at.x, at.y + 44.0, at.w, high)
+        if (high > 0.0 or self.open[n]) and body.y < area.y + area.h + 400.0 and body.y + high > area.y - 400.0 {
+            var needs: f32 = 0.0
+            // Knobs reach a little over the side.
+            ui.clip(Rect(area.x, body.y, area.w, high)) { needs = self.draw_settings(n, body, active) }
+            self.high[n].to = if self.open[n] { needs } else { 0.0 }
+        } else if not self.open[n] { self.high[n].to = 0.0 }
+        let end = body.y + high
+        ui.fill(Rect(at.x, end, at.w, 1.0), art.Edge)
+        end + 1.0
+    }
+
+    // Returns how high all settings of the section are.
+    draw_settings(edit self, n: usize, box: Rect, active: bool): f32 {
+        var y = box.y
+        if not params.Abouts[n].is_empty() {
+            ui.draw_text(params.Abouts[n], Point(box.x, y), art.Quiet, Small, width: box.w)
+            y += ui.measure(params.Abouts[n], Small, width: box.w).y + 10.0
+        }
+        if n == params.ImageSection {
+            let empty = self.want.photo.is_empty()
+            let wide = if empty { box.w } else { box.w - 36.0 }
+            if self.button(1200, Rect(box.x, y, wide, 30.0), Photo, if empty { "Choose a photo" } else { "Another photo" }, active) { self.choose_photo() }
+            if not empty and self.button(1201, Rect(box.x + box.w - 30.0, y, 30.0, 30.0), Cross, "", active) { self.want.photo.clear(); self.commit() }
+            y += 42.0
+            if empty { return y - box.y }
+        }
+        if n == params.GradientSection { y = self.draw_colors(Rect(box.x, y, box.w, 0.0), active) }
+        let s = params.Sections[n]
+        for k in s.first..<s.end {
+            if not self.want.shows(k) { continue }
+            self.draw_setting(k, Rect(box.x, y, box.w, Row), active)
+            y += Row
+        }
+        y + 10.0 - box.y
+    }
+
+    draw_setting(edit self, k: usize, box: Rect, active: bool) {
+        let p = params.Params[k]
+        let middle = box.y + box.h / 2.0
+        art.at_middle(params.Labels[k], box.x, middle, art.Quiet, Small)
+        let id = u64(k)
+        let at_x = box.x + 82.0
+        when p.kind {
+            Switch -> {
+                if self.switch(id + 1300, Rect(box.x + box.w - 30.0, middle - 8.5, 30.0, 17.0), self.want.on(k), active) {
+                    self.want.set(k, if self.want.on(k) { 0.0 } else { 1.0 })
+                    self.commit()
+                }
+            }
+            Choice -> {
+                let place = Rect(at_x, middle - 13.5, box.w - 82.0, 27.0)
+                let over = active and ui.hovered(place)
+                let light = self.lights.of(id + 1500, over)
+                ui.fill(place, art.Field.mix(ui.White, 0.05 * light), radius: 6.0)
+                ui.outline(place, art.Edge.mix(ui.White, 0.12 * light), radius: 6.0)
+                art.at_middle(option(k, self.want.choice(k)), place.x + 9.0, middle, art.Ink, Normal)
+                art.sign(Chevron, Point(place.x + place.w - 13.0, middle), art.Quiet)
+                if over and ui.input().pressed { self.show(Front.Options(k, place)) }
+            }
+            Ink -> {
+                let hex = u32(self.want.values[k])
+                let place = Rect(at_x, middle - 13.0, 26.0, 26.0)
+                self.swatch(id + 1700, place, ui.rgb(hex), active, k)
+                if self.typed(k, Rect(at_x + 34.0, middle - 13.5, box.w - 116.0, 27.0), look.hex_text(hex).to_uppercase(), active) is Some(text) {
+                    if look.parse_hex(text) is Some(h) { self.want.values[k] = f32(h); self.commit() }
+                }
+            }
+            Slide -> {
+                let now = self.want.values[k]
+                let text: String = when p.digits { 0 -> "{now:.0}", 1 -> "{now:.1}", else -> "{now:.2}" }
+                if self.typed(k, Rect(at_x, middle - 13.5, 52.0, 27.0), text, active) is Some(t) {
+                    if t != text { self.want.set(k, parse[f32](t.trim()) else now); self.commit() }
+                }
+                self.slider(k, Rect(at_x + 64.0, middle - 9.0, box.w - 82.0 - 64.0, 18.0), active)
+            }
+        }
+    }
+
+    slider(edit self, k: usize, place: Rect, active: bool) {
+        let p = params.Params[k]
+        let i = ui.input()
+        let over = active and ui.hovered(place.inset(-3.0))
+        if over and i.pressed {
+            if i.clicks == 2 { self.want.set(k, p.start); self.held = Nobody } else { self.held = k }
+        }
+        let mine = self.held == k
+        if mine { self.want.set(k, p.low + (p.high - p.low) * ((ui.mouse().x - place.x - 6.0) / (place.w - 12.0)).max(0.0).min(1.0)) }
+        let now = if mine or look.jumps(k) { self.want.values[k] } else { self.shown.values[k] }
+        self.track(u64(k) + 1900, place, (now - p.low) / (p.high - p.low), over or mine, mine)
+    }
+
+    track(edit self, number: u64, place: Rect, part: f32, over: bool, held: bool) {
+        let light = self.lights.of(number, over)
+        let grown = self.lights.of(number + 5000, held)
+        let (y, x) = (place.y + place.h / 2.0, place.x + 6.0 + (place.w - 12.0) * part.max(0.0).min(1.0))
+        ui.fill(Rect(place.x, y - 1.5, place.w, 3.0), art.Edge.mix(ui.White, 0.06 * light), radius: 1.5)
+        ui.fill(Rect(place.x, y - 1.5, x - place.x, 3.0), art.Ink, radius: 1.5)
+        if grown > 0.0 { ui.circle(Point(x, y), 6.0 + 5.0 * grown, ui.White.alpha(0.13 * grown)) }
+        ui.circle(Point(x, y), 5.5 + 0.8 * light, ui.White)
+    }
+
+    swatch(edit self, number: u64, place: Rect, c: Color, active: bool, target: usize) {
+        let over = active and ui.hovered(place)
+        let light = self.lights.of(number, over)
+        ui.fill(place, c, radius: 6.0)
+        ui.outline(place, art.Edge.mix(ui.White, 0.25 + 0.4 * light), radius: 6.0)
+        if over and ui.input().pressed {
+            self.hue = hue_of(c.r, c.g, c.b)
+            self.show(Front.Picker(target, place))
+        }
+    }
+
+    // The colors of the gradient. Returns where it ends.
+    draw_colors(edit self, box: Rect, active: bool): f32 {
+        var y = box.y
+        art.at_middle("Colors", box.x, y + 10.0, art.Quiet, Small)
+        let lock = Rect(box.x + box.w - 24.0, y - 2.0, 24.0, 24.0)
+        let over = active and ui.hovered(lock)
+        let light = self.lights.of(1210, over or self.locked)
+        art.sign(if self.locked { Lock } else { Open }, lock.center(), art.Quiet.mix(if self.locked { art.Accent } else { art.Ink }, light))
+        if over and ui.input().pressed { self.locked = not self.locked; self.say(if self.locked { "The dice leave these colors alone" } else { "The dice change the colors too" }) }
+        y += 26.0
+        let bar = Rect(box.x, y, box.w, 26.0)
+        // A small picture has the colors, and is only made again when they change.
+        let known = if self.strip is Some(s) { s.0 == self.shown.stops } else { false }
+        if not known {
+            var pixels = Vec[u8].with_capacity(128 * 4)
+            for i in 0..<128 {
+                let c = self.shown.color_at(f32(i) / 127.0)
+                for v in [c.r, c.g, c.b, 1.0] { pixels.push(u8((v.max(0.0).min(1.0) * 255.0).round())) }
+            }
+            self.strip = Some((copy self.shown.stops, ui.Image.new(128, 1, pixels)))
+        }
+        if self.strip is Some(s) { ui.draw_image(s.1, bar, radius: 6.0) }
+        ui.outline(bar, ui.White.alpha(0.1), radius: 6.0)
+        let (i, m) = (ui.input(), ui.mouse())
+        y += 33.0
+        let room = box.w - 20.0
+        let from_x = box.x + 10.0
+        let part = ((m.x - from_x) / room).max(0.0).min(1.0)
+        var hit = false
+        for n in 0..<self.want.stops.len {
+            let s = self.want.stops[n]
+            let x = from_x + room * (if self.held == OfStop + n { s.at } else if n < self.shown.stops.len { self.shown.stops[n].at } else { s.at })
+            let place = Rect(x - 10.0, y, 20.0, 20.0)
+            let over = active and ui.hovered(place)
+            let light = self.lights.of(u64(n) + 1220, over)
+            let mark = self.lights.of(u64(n) + 1230, n == self.stop)
+            ui.fill(place, Color(s.r, s.g, s.b), radius: 5.0)
+            ui.outline(place, art.Edge.mix(ui.White, 0.3 + 0.4 * light).mix(art.Accent, mark), width: 1.0 + mark, radius: 5.0)
+            if over and i.pressed and not hit { hit = true; self.stop = n; self.held = OfStop + n }
+        }
+        if self.held >= OfStop and self.held < OfStop + self.want.stops.len {
+            // It can't go past its neighbors.
+            let n = self.held - OfStop
+            let low = if n > 0 { self.want.stops[n - 1].at + 0.005 } else { 0.0 }
+            let high = if n + 1 < self.want.stops.len { self.want.stops[n + 1].at - 0.005 } else { 1.0 }
+            self.want.stops[n].at = part.max(low).min(high.max(low))
+        }
+        if active and i.pressed and ui.hovered(bar) and self.want.stops.len < look.MostStops {
+            let new = self.want.color_at(part)
+            self.want.stops.push(new)
+            self.want.sort()
+            for (n, s) in self.want.stops.enumerate() { if s == new { self.stop = n } }
+            self.held = OfStop + self.stop
+        }
+        y += 28.0
+        self.stop = self.stop.min(self.want.stops.len - 1)
+        let s = self.want.stops[self.stop]
+        let middle = y + Row / 2.0
+        art.at_middle("Color", box.x, middle, art.Quiet, Small)
+        self.swatch(1240, Rect(box.x + 82.0, middle - 13.0, 26.0, 26.0), Color(s.r, s.g, s.b), active, OfStop)
+        let hex = look.hex_text(look.hex_of(s.r, s.g, s.b)).to_uppercase()
+        if self.typed(OfStop, Rect(box.x + 116.0, middle - 13.5, box.w - 116.0 - 34.0, 27.0), hex, active) is Some(text) {
+            if look.parse_hex(text) is Some(h) { self.want.stops[self.stop] = look.stop(h, s.at); self.commit() }
+        }
+        if self.button(1241, Rect(box.x + box.w - 27.0, middle - 13.5, 27.0, 27.0), Minus, "", active, on: self.want.stops.len > 2) {
+            self.want.stops.remove(self.stop)
+            self.stop = self.stop.min(self.want.stops.len - 1)
+            self.commit()
+        }
+        y + Row
+    }
+
+    // ---- The middle
+
+    draw_stage(edit self, box: Rect, active: bool, alpha: f32) {
+        self.draw_panel(box, "")
+        ui.fill(Rect(box.x + 1.0, box.y + Bar - 1.0, box.w - 2.0, 1.0), art.Edge)
+        let y = box.y + (Bar - 30.0) / 2.0
+        var x = box.x + 10.0
+        if self.button(1010, Rect(x, y, 30.0, 30.0), Dice, "", active) { self.randomize() }
+        x += 36.0
+        if self.button(1011, Rect(x, y, 30.0, 30.0), Reset, "", active) { self.reset() }
+        x += 36.0
+        let tight = box.w < 560.0
+        let wide = if tight { 30.0f32 } else { 88.0 }
+        let word: str = if tight { "" } else if self.playing { "Pause" } else { "Animate" }
+        if self.button(1012, Rect(x, y, wide, 30.0), if self.playing { Pause } else { Play }, word, active) { self.playing = not self.playing }
+        x += wide + 6.0
+        if not tight {
+            let speed = Rect(x, y, 46.0, 30.0)
+            let over = active and ui.hovered(speed)
+            ui.not_title(speed)
+            let light = self.lights.of(1013, over)
+            if light > 0.0 { ui.fill(speed, ui.White.alpha(0.07 * light), radius: 7.0) }
+            ui.draw_label("{self.speed:.1}×", speed, art.Quiet.mix(art.Ink, 0.4 + 0.6 * light), Normal)
+            if over and ui.input().pressed { self.show(Front.Speed(speed)) }
+            x += 50.0
+        }
+
+        // On the right, as much as there is room for
+        var right = box.x + box.w - 10.0 - self.beside(1.0 - self.sides.at)
+        let label: String = if tight { String.new() } else if self.exporter.is_some() { "{self.part.at * 100.0:.0}%" } else { String.from("Export") }
+        let send = Rect(right - (if tight { 30.0 } else { 84.0 }), y, if tight { 30.0 } else { 84.0 }, 30.0)
+        if self.button(1014, send, Out, label, active) { self.show(Front.Export) }
+        let done = self.part.step(9.0)
+        if self.exporter.is_some() { ui.clip(Rect(send.x, send.y + 26.5, send.w * done, 4.0)) { ui.fill(send, art.Accent, radius: 7.0) } }
+        right -= send.w + 6.0
+        if self.button(1015, Rect(right - (if tight { 30.0 } else { 68.0 }), y, if tight { 30.0 } else { 68.0 }, 30.0), Save, if tight { "" } else { "Save" }, active, strong: true) { self.save() }
+        right -= 74.0
+        if right - x > 300.0 {
+            if self.button(1016, Rect(right - 76.0, y, 76.0, 30.0), Share, "Share", active) { self.copy_look() }
+            right -= 82.0
+        }
+        if right - x > 180.0 {
+            let wide = f32(Quick.len + 1) * 29.0 + 6.0
+            let group = Rect(((x + right) / 2.0 - wide / 2.0).round(), y, wide, 30.0)
+            ui.not_title(group)
+            ui.fill(group, art.Desk, radius: 7.0)
+            ui.outline(group, art.Edge, radius: 7.0)
+            for n in 0..=Quick.len {
+                let place = Rect(group.x + 3.0 + f32(n) * 29.0, y + 3.0, 29.0, 24.0)
+                let own = if n < Quick.len { self.ratio == Quick[n] } else { not Quick.contains(self.ratio) }
+                let over = active and ui.hovered(place)
+                let light = self.lights.of(u64(n) + 1020, over)
+                let mark = self.lights.of(u64(n) + 1030, own)
+                ui.fill(place, ui.White.alpha((0.06 * light).max(0.14 * mark)), radius: 5.0)
+                let ink = art.Quiet.mix(art.Ink, mark.max(light))
+                if n == Quick.len { art.sign(More, place.center(), ink) } else {
+                    let r = Ratios[Quick[n]]
+                    let (w, h) = if r.1 == 0.0 { (14.0f32, 11.0f32) } else { let by = 12.0 / r.1.max(r.2); (r.1 * by, r.2 * by) }
+                    let c = place.center()
+                    if n == 0 { ui.fill(Rect(c.x - w / 2.0, c.y - h / 2.0, w, h), ink, radius: 2.0) } else { ui.outline(Rect(c.x - w / 2.0, c.y - h / 2.0, w, h), ink, width: 1.4, radius: 2.0) }
+                }
+                if over and ui.input().pressed { if n == Quick.len { self.show(Front.Shapes(place)) } else { self.ratio = Quick[n]; ui.animate() } }
+            }
+        }
+
+        // The picture. Its place glides when its shape changes.
+        let room = Rect(box.x + 9.0, box.y + Bar + 8.0, (box.w - 18.0).max(4.0), (box.h - Bar - 17.0).max(4.0))
+        var goal = room
+        let r = Ratios[self.ratio]
+        if r.1 > 0.0 {
+            let by = (room.w / r.1).min(room.h / r.2)
+            goal = Rect(room.x + (room.w - r.1 * by) / 2.0, room.y + (room.h - r.2 * by) / 2.0, r.1 * by, r.2 * by)
+        }
+        goal = Rect(goal.x.round(), goal.y.round(), goal.w.round(), goal.h.round())
+        let far = (self.stage.x - goal.x).abs() + (self.stage.y - goal.y).abs() + (self.stage.w - goal.w).abs() + (self.stage.h - goal.h).abs()
+        self.settled = far < 1.0 or self.stage.w == 0.0
+        if self.settled { self.stage = goal } else { self.stage = motion.mix_rect(self.stage, goal, 1.0 - (-ui.delta() * 16.0).exp()); ui.animate() }
+        let place = self.stage
+        ui.fill(place, art.Raised, radius: 10.0)
+        let t = self.fade.step(15.0)
+        if self.before is Some(old) { ui.draw_image(old, place, radius: 10.0) }
+        if self.image is Some(image) { ui.draw_image(image, place, alpha: t.min(1.0), radius: 10.0) }
+        if self.fade.is_still() and self.fade.at >= 1.0 { self.before = None }
+        self.order_picture(goal)
+        self.draw_message(place)
+    }
+
+    draw_message(edit self, place: Rect) {
+        let left = 3.6 - (ui.seconds() - self.said_at)
+        if left > 0.0 { ui.redraw_after(left + 0.01) }
+        let t = self.lights.of(1050, left > 0.0)
+        if t <= 0.0 { return }
+        let wide = ui.measure(self.said, Normal).x.min(place.w - 60.0) + 32.0
+        let box = Rect(place.x + (place.w - wide) / 2.0, place.y + place.h - 54.0 + (1.0 - t) * 10.0, wide, 34.0)
+        ui.shadow(box.moved(0.0, 4.0), ui.Black.alpha(0.4 * t), blur: 14.0, radius: 17.0)
+        ui.fill(box, art.Raised.alpha(0.96 * t), radius: 17.0)
+        ui.outline(box, ui.White.alpha(0.12 * t), radius: 17.0)
+        ui.clip(box.inset(8.0)) { ui.draw_label(self.said, box, art.Ink.alpha(t), Normal) }
+    }
+
+    // ---- Saved looks
+
+    draw_work(edit self, box: Rect, active: bool) {
+        self.load_saved()
+        self.draw_panel(box, "My work")
+        let area = Rect(box.x + 1.0, box.y + Bar, box.w - 2.0, box.h - Bar - 1.0)
+        if self.saved.is_empty() {
+            ui.draw_label("Nothing here yet. Save in the Studio, or Ctrl+S, keeps a look.", area, art.Quiet, Normal)
+            return
+        }
+        var s = self.works
+        var (chosen, gone) = (Nobody, Nobody)
+        ui.scroll(edit s, area) { top =>
+            let pad: f32 = 18.0
+            let many = ((area.w - pad) / 260.0).floor().max(1.0)
+            let wide = (area.w - pad * 2.0 - (many - 1.0) * 16.0) / many
+            let high = (wide * 0.66).round()
+            for n in 0..<self.saved.len {
+                let (across, down) = (n % usize(many), n / usize(many))
+                let place = Rect(area.x + pad + f32(across) * (wide + 16.0), top + pad + f32(down) * (high + 16.0), wide, high)
+                if place.y > area.y + area.h + 200.0 or place.y + high < area.y - 200.0 { continue }
+                let over = active and ui.hovered(place)
+                let light = self.lights.of(u64(n) + 2500, over)
+                let r = place.inset(-2.0 * light)
+                if self.small.get(2000 + n) is Some(image) { art.cover(image, r, self.lights.of(u64(n) + 2900, true), 12.0) } else {
+                    ui.fill(r, art.Raised, radius: 12.0)
+                    let l = copy self.saved[n].look
+                    let (w, h) = (u32(wide / ui.pixel()), u32(high / ui.pixel()))
+                    self.order_small(2000 + n, l, w, h, engine.unit_of(w, h))
+                }
+                ui.outline(r, ui.White.alpha(0.08 + 0.4 * light), radius: 12.0)
+                let bin = Rect(place.x + place.w - 38.0, place.y + 8.0, 30.0, 30.0)
+                if light > 0.0 {
+                    ui.fill(bin, ui.Black.alpha(0.55 * light), radius: 8.0)
+                    art.sign(Bin, bin.center(), art.Ink.alpha(light))
+                }
+                if over and ui.input().pressed { if ui.hovered(bin) { gone = n } else { chosen = n } }
+            }
+            let rows = (self.saved.len + usize(many) - 1) / usize(many)
+            pad * 2.0 + f32(rows) * (high + 16.0) - 16.0
+        }
+        self.works = s
+        if chosen != Nobody { let l = copy self.saved[chosen].look; self.load(move l); self.page = Studio }
+        if gone != Nobody {
+            // It goes to the trash of the desktop, so it can come back.
+            let file = copy self.saved[gone].file
+            if system.to_trash(file) or not fs.exists(file) { self.say("Moved to the trash") }
+            self.loaded = false
+        }
+    }
+
+    // The room for the buttons of the window, next to those of a panel
+    beside(self, part: f32): f32 = if ui.has_title() { Buttons * part } else { 0.0 }
+
+    // The buttons that a title has. Each one reaches to the edge of the window,
+    // so they are easy to hit.
+    draw_buttons(edit self, whole: Point) {
+        let y = Gap + Bar / 2.0
+        let start = whole.x - Gap - Buttons - 4.0
+        for (n, what) in [Sign.Minus, if ui.is_maximized() { Sign.Smaller } else { Sign.Larger }, Sign.Cross].enumerate() {
+            let c = Point(start + 18.0 + f32(n) * 36.0, y)
+            let area = Rect(c.x - 18.0, 0.0, if n == 2 { whole.x - c.x + 18.0 } else { 36.0 }, Gap + Bar)
+            ui.not_title(area)
+            let over = ui.hovered(area)
+            let light = self.lights.of(u64(n) + 1080, over)
+            let push = self.lights.of(u64(n) + 1085, over and ui.input().held)
+            let back = if n == 2 { Color(0.86, 0.2, 0.2, 1.0) } else { ui.White.alpha(0.1) }
+            ui.fill(Rect(c.x - 15.0, c.y - 15.0, 30.0, 30.0).inset(push), back.alpha(back.a * light), radius: 7.0)
+            art.sign(what, c, art.Quiet.mix(ui.White, light))
+            // Like everywhere else, it counts when the button goes up there.
+            if over and ui.input().released { when n { 0 -> ui.minimize(); 1 -> ui.maximize(); else -> { if not self.gone { self.quit() } } } }
+        }
+    }
+
+    draw_nav(edit self, box: Rect, active: bool) {
+        let t = self.nav.step(20.0)
+        let words = ((t - 0.4) / 0.6).max(0.0)
+        // The name of the app
+        let c = Point(box.x + 26.0, box.y + 27.0)
+        ui.fill(Rect(c.x - 11.0, c.y - 11.0, 22.0, 22.0), art.Accent, radius: 6.5)
+        for n in 0..<3 { ui.fill(Rect(c.x - 6.5 + f32(n) * 4.8, c.y - 6.0, 3.4, 12.0), ui.White.alpha(1.0 - 0.3 * f32(n)), radius: 1.7) }
+        if words > 0.0 { art.at_middle("Grads", c.x + 22.0, c.y, art.Ink.alpha(words), Font(size: 18.0, weight: 600)) }
+        var hit = Nobody
+        let items = [("Studio", Sign.Studio), ("My work", Sign.Work), ("Exports", Sign.Folder), ("Collapse", Sign.Fold)]
+        for (n, item) in items.enumerate() {
+            let y = if n < 2 { box.y + 66.0 + f32(n) * 38.0 } else { box.y + box.h - 84.0 + f32(n - 2) * 38.0 }
+            let place = Rect(box.x + 6.0, y, box.w - 10.0, 34.0)
+            let over = active and ui.hovered(place)
+            let light = self.lights.of(u64(n) + 1060, over)
+            let mark = self.lights.of(u64(n) + 1070, n == 0 and self.page == Studio or n == 1 and self.page == Work)
+            ui.fill(place, ui.White.alpha((0.05 * light).max(0.1 * mark)), radius: 8.0)
+            let ink = art.Quiet.mix(art.Ink, mark.max(light))
+            art.sign(item.1, Point(place.x + 20.0, y + 17.0), ink)
+            if words > 0.0 { ui.clip(place) { art.at_middle(item.0, place.x + 40.0, y + 17.0, ink.alpha(words), Font(size: 13.0)) } }
+            if over and ui.input().pressed { hit = n }
+        }
+        when hit {
+            0 -> { self.page = Studio }
+            1 -> { self.page = Work }
+            2 -> self.show_exports()
+            3 -> { self.nav.to = 1.0 - self.nav.to }
+            else -> {}
+        }
+        if hit < 4 { ui.animate() }
+    }
+    show_exports(self) {
+        let folder = if self.kind == 0 { system.pictures_folder() } else { system.films_folder() }
+        files.make_folder(folder)
+        system.show_folder(folder)
+    }
+
+    // ---- What is in front
+
+    draw_front(edit self) {
+        if self.front == Nothing { return }
+        let t = self.up.step(if self.closing { 34.0 } else { 26.0 })
+        if self.closing and t < 0.02 { self.front = Nothing; self.closing = false; return }
+        let whole = ui.size()
+        let on = not self.closing
+        // The click that opened it must not close it at once.
+        let first = self.new_front
+        self.new_front = false
+        var box = Rect(0, 0, 0, 0)
+        when self.front {
+            Nothing -> {}
+            Options(n, from) -> {
+                let list = options(n)
+                box = near(from, from.w.max(150.0), f32(list.len) * 28.0 + 10.0, whole)
+                self.draw_box(box, t)
+                for (i, name) in list.enumerate() {
+                    if self.line(i, Rect(box.x + 5.0, box.y + 5.0 + f32(i) * 28.0, box.w - 10.0, 28.0), name, self.want.choice(n) == i, t, on and not first) {
+                        self.want.set(n, f32(i))
+                        self.commit()
+                        self.hide()
+                    }
+                }
+            }
+            Shapes(from) -> {
+                box = near(Rect(from.x - 110.0, from.y, 250.0, from.h), 250.0, 7.0 * 28.0 + 10.0, whole)
+                self.draw_box(box, t)
+                for (i, r) in Ratios.enumerate() {
+                    let half = box.w / 2.0
+                    if self.line(i, Rect(box.x + 5.0 + f32(i / 7) * (half - 2.0), box.y + 5.0 + f32(i % 7) * 28.0, half - 8.0, 28.0), r.0, self.ratio == i, t, on and not first) { self.ratio = i; self.hide() }
+                }
+            }
+            Speed(from) -> {
+                box = near(from, 210.0, 46.0, whole)
+                self.draw_box(box, t)
+                let place = Rect(box.x + 14.0, box.y + 14.0, box.w - 68.0, 18.0)
+                let over = on and ui.hovered(place.inset(-6.0))
+                if over and ui.input().pressed { self.grip = 1 }
+                if not ui.input().held { self.grip = 0 }
+                if self.grip == 1 { self.speed = ((ui.mouse().x - place.x - 6.0) / (place.w - 12.0) * 30.0).round().max(0.0).min(30.0) / 10.0 }
+                self.track(3000, place, self.speed / 3.0, over, self.grip == 1)
+                art.at_right("{self.speed:.1}×", box.x + box.w - 14.0, box.y + 23.0, art.Ink.alpha(t), Normal)
+            }
+            Picker(n, from) -> {
+                box = near(from, 224.0, 212.0, whole)
+                self.draw_box(box, t)
+                self.pick(n, box, t, on and not first)
+            }
+            Export -> {
+                ui.fill(Rect(0.0, 0.0, whole.x, whole.y), ui.Black.alpha(0.5 * t))
+                let high: f32 = if self.kind == 0 { 226.0 } else { 318.0 }
+                box = Rect(((whole.x - 440.0) / 2.0).round(), ((whole.y - high) / 2.0 + (1.0 - t) * 10.0).round(), 440.0, high)
+                self.draw_box(box, t)
+                self.draw_export(box, t, on and not first)
+            }
+        }
+        let i = ui.input()
+        let typing = self.editing.is_some()
+        if on and not first and (i.pressed and not ui.hovered(box) and self.grip == 0 or ui.key_pressed(Escape) and not typing) { self.commit(); self.hide() }
+    }
+
+    draw_box(self, box: Rect, t: f32) {
+        ui.shadow(box.moved(0.0, 6.0), ui.Black.alpha(0.55 * t), blur: 22.0, radius: 10.0)
+        ui.fill(box, art.Raised.alpha(t), radius: 10.0)
+        ui.outline(box, ui.White.alpha(0.12 * t), radius: 10.0)
+    }
+
+    line(edit self, i: usize, place: Rect, name: str, own: bool, t: f32, on: bool): bool {
+        let over = on and ui.hovered(place)
+        let light = self.lights.of(u64(i) + 3010, over)
+        if light > 0.0 { ui.fill(place, ui.White.alpha(0.09 * light * t), radius: 6.0) }
+        art.at_middle(name, place.x + 9.0, place.y + place.h / 2.0, art.Quiet.mix(art.Ink, if own { 1.0 } else { 0.55 + 0.45 * light }).alpha(t), Normal)
+        if own { art.sign(Check, Point(place.x + place.w - 13.0, place.y + place.h / 2.0), art.Ink.alpha(t)) }
+        over and ui.input().pressed
+    }
+
+    pick(edit self, n: usize, box: Rect, t: f32, on: bool) {
+        let area = Rect(box.x + 12.0, box.y + 12.0, box.w - 24.0, 150.0)
+        let bar = Rect(area.x, area.y + area.h + 14.0, area.w, 14.0)
+        let (h, s, v) = self.hue
+        // Color and gray for this hue, and all hues; small pictures are enough.
+        let key = i32((h * 360.0).round())
+        let known = if self.square is Some(q) { q.0 == key } else { false }
+        if not known {
+            var pixels = Vec[u8].with_capacity(32 * 32 * 4)
+            for y in 0..<32 { for x in 0..<32 { push_color(edit pixels, of_hue(h, f32(x) / 31.0, 1.0 - f32(y) / 31.0)) } }
+            self.square = Some((key, ui.Image.new(32, 32, pixels)))
+        }
+        if self.hues is None {
+            var pixels = Vec[u8].with_capacity(96 * 4)
+            for x in 0..<96 { push_color(edit pixels, of_hue(f32(x) / 95.0, 1.0, 1.0)) }
+            self.hues = Some(ui.Image.new(96, 1, pixels))
+        }
+        let half = 0.5 / 32.0
+        if self.square is Some(q) { ui.draw_image(q.1, area, part: Rect(half, half, 1.0 - 2.0 * half, 1.0 - 2.0 * half), alpha: t, radius: 6.0) }
+        if self.hues is Some(q) { ui.draw_image(q, bar, alpha: t, radius: 7.0) }
+        let (i, m) = (ui.input(), ui.mouse())
+        if on and i.pressed { if ui.hovered(area) { self.grip = 1 } else if ui.hovered(bar.inset(-3.0)) { self.grip = 2 } }
+        let was = self.hue
+        if self.grip == 1 { self.hue = (h, ((m.x - area.x) / area.w).max(0.0).min(1.0), 1.0 - ((m.y - area.y) / area.h).max(0.0).min(1.0)) }
+        if self.grip == 2 { self.hue = (((m.x - bar.x) / bar.w).max(0.0).min(0.9999), s, v) }
+        let c = of_hue(self.hue.0, self.hue.1, self.hue.2)
+        if self.hue != was {
+            if n == OfStop { let at = self.want.stops[self.stop].at; self.want.stops[self.stop] = Stop(c.0, c.1, c.2, at) } else { self.want.values[n] = f32(look.hex_of(c.0, c.1, c.2)) }
+        }
+        if not i.held { if self.grip > 0 { self.commit() }; self.grip = 0 }
+        let color = Color(c.0, c.1, c.2)
+        let p = Point(area.x + area.w * self.hue.1, area.y + area.h * (1.0 - self.hue.2))
+        ui.circle(p, 7.5, ui.White.alpha(t))
+        ui.circle(p, 5.5, color.alpha(t))
+        let q = Point(bar.x + bar.w * self.hue.0, bar.y + 7.0)
+        ui.circle(q, 8.0, ui.White.alpha(t))
+        let pure = of_hue(self.hue.0, 1.0, 1.0)
+        ui.circle(q, 6.0, Color(pure.0, pure.1, pure.2, t))
+    }
+
+    // Several choices next to each other. Returns the one that was clicked.
+    several(edit self, number: u64, place: Rect, names: [str], now: usize, t: f32, on: bool): usize? {
+        ui.fill(place, art.Panel.alpha(t), radius: 8.0)
+        let wide = (place.w - 6.0) / f32(names.len)
+        var hit: usize? = None
+        for (n, name) in names.enumerate() {
+            let r = Rect(place.x + 3.0 + f32(n) * wide, place.y + 3.0, wide, place.h - 6.0)
+            let over = on and ui.hovered(r)
+            let light = self.lights.of(number + u64(n), over)
+            let mark = self.lights.of(number + 20 + u64(n), n == now)
+            ui.fill(r, ui.White.alpha((0.05 * light).max(0.14 * mark) * t), radius: 6.0)
+            ui.draw_label(name, r, art.Quiet.mix(art.Ink, mark.max(light)).alpha(t), Normal)
+            if over and ui.input().pressed { hit = Some(n) }
+        }
+        hit
+    }
+
+    draw_export(edit self, box: Rect, t: f32, on: bool) {
+        let (x, wide) = (box.x + 20.0, box.w - 40.0)
+        ui.draw_text("Export", Point(x, box.y + 16.0), art.Ink.alpha(t), Font(size: 15.0, weight: 600))
+        let (w, h) = self.file_size()
+        art.at_right("{w} × {h}", box.x + box.w - 20.0, box.y + 26.0, art.Quiet.alpha(t), Normal)
+        var y = box.y + 50.0
+        let busy = self.exporter.is_some()
+        let on = on and not busy
+        if self.several(3100, Rect(x, y, wide, 34.0), Kinds, self.kind, t, on) is Some(n) { self.kind = n; if n > 0 { self.size = self.size.min(3) }; ui.animate() }
+        y += 46.0
+        // Hardly anything can play a film in 8K.
+        if self.several(3150, Rect(x, y, wide, 34.0), ["As shown", "HD", "2.5K", "4K", "8K"][0..<if self.kind == 0 { 5 } else { 4 }], self.size, t, on) is Some(n) { self.size = n }
+        y += 46.0
+        if self.kind > 0 {
+            if self.several(3200, Rect(x, y, wide, 34.0), ["4 s", "6 s", "8 s", "12 s"], self.length, t, on) is Some(n) { self.length = n }
+            y += 46.0
+            if self.several(3250, Rect(x, y, wide, 34.0), ["24 fps", "30 fps", "60 fps"], self.rate, t, on) is Some(n) { self.rate = n }
+            y += 46.0
+        }
+        art.at_middle(if self.kind == 0 { "Goes to Pictures/Grads" } else { "A loop without a seam, in Videos/Grads" }, x, y + 8.0, art.Quiet.alpha(t), Small)
+        y += 26.0
+        let place = Rect(x, y, wide, 38.0)
+        let over = on and ui.hovered(place)
+        let light = self.lights.of(3300, over)
+        ui.fill(place, (if busy { art.Panel } else { art.Ink.mix(ui.White, light) }).alpha(t), radius: 8.0)
+        if busy { ui.clip(Rect(place.x, place.y, place.w * self.part.at, place.h)) { ui.fill(place, art.Accent.alpha(t), radius: 8.0) } }
+        let text: String = if busy { "{self.part.at * 100.0:.0}%" } else { "Export {Kinds[self.kind]}" }
+        ui.draw_label(text, place, (if busy { art.Ink } else { art.Desk }).alpha(t), Strong)
+        if over and ui.input().pressed { self.start_export() }
+    }
+
+    // ---- Keys
+
+    key(edit self, k: KeyPress) {
+        if k.ctrl {
+            when k.key {
+                Letter('z') -> { if k.shift { self.redo() } else { self.undo() } }
+                Letter('y') -> self.redo()
+                Letter('s') -> self.save()
+                Letter('e') -> self.show(Front.Export)
+                Letter('c') -> self.copy_look()
+                Letter('v') -> self.paste()
+                Letter('o') -> self.choose_photo()
+                Letter('q') | Letter('w') -> self.quit()
+                else -> {}
+            }
+            return
+        }
+        when k.key {
+            Space -> { self.playing = not self.playing }
+            Letter('r') -> self.randomize()
+            Tab -> { self.sides.to = 1.0 - self.sides.to; ui.animate() }
+            Escape -> { self.sides.to = 1.0; ui.animate() }
+            F(12) -> { self.meter.shown = not self.meter.shown }
+            else -> {}
+        }
+    }
+
+    // For tests and measuring
+    export go(edit self, work: bool) { self.page = if work { Page.Work } else { Page.Studio } }
+    export show_export(edit self) { self.kind = 1; self.show(Front.Export) }
+    export show_picker(edit self) {
+        let s = self.want.stops[1]
+        self.stop = 1
+        self.hue = hue_of(s.r, s.g, s.b)
+        self.show(Front.Picker(OfStop, Rect(1240.0, 280.0, 26.0, 26.0)))
+    }
+    export show_options(edit self) { self.show(Front.Options(params.Shape, Rect(1260.0, 330.0, 150.0, 27.0))) }
+
+    // ---- A frame
+
+    export frame(edit self) {
+        ui.background(art.Desk)
+        let i = ui.input()
+        if i.closing and not self.gone { self.quit() }
+        if not self.gone and self.free() and self.editing is None and i.key is Some(k) { self.key(k) }
+        // Nothing may start the painter again after it has ended.
+        if self.gone { return }
+        self.lights.start_frame()
+        self.look_after_jobs()
+        self.look_after_painter()
+        self.move_look()
+        if self.playing {
+            self.round = (self.round + f64(ui.delta() * self.speed / Round)) % 1.0
+            ui.animate()
+        }
+
+        let whole = ui.size()
+        let active = self.free()
+        // A narrow window keeps its room for the picture.
+        let thin = whole.x < 1200.0
+        if thin != self.thin { self.thin = thin; self.nav.to = if thin { 0.0 } else { 1.0 } }
+        let sides = self.sides.step(18.0)
+        let off = 1.0 - sides
+        let nav = (52.0 + 108.0 * self.nav.at) * sides
+        self.draw_nav(Rect((nav - 52.0 - 108.0 * self.nav.at), 0.0, 52.0 + 108.0 * self.nav.at, whole.y), active)
+        let high = whole.y - Gap * 2.0
+        let left = nav + Gap + (Left + Gap) * sides
+        let right = (Right + Gap) * sides + Gap
+        // The pages lie next to each other and glide.
+        self.turn.to = if self.page == Work { 1.0 } else { 0.0 }
+        let t = self.turn.step(17.0, fine: 0.002)
+        let page = Rect(nav + Gap * off * 0.0, 0.0, whole.x - nav, whole.y)
+        // The bars at the top move the window, except where they have buttons.
+        // In front of them, a click closes what is open.
+        if active { ui.title_area(Rect(0.0, 0.0, whole.x, Gap + Bar)) }
+        ui.clip(page) {
+            if t < 1.0 {
+                let y = -t * whole.y
+                self.draw_stage(Rect(left, y + Gap, (whole.x - left - right).max(40.0), high), active and t == 0.0, 1.0)
+                if sides > 0.0 {
+                    self.draw_effects(Rect(left - (Left + Gap), y + Gap, Left, high), active and t == 0.0)
+                    self.draw_props(Rect(whole.x - right + Gap, y + Gap, Right, high), active and t == 0.0)
+                }
+            }
+            if t > 0.0 {
+                self.draw_work(Rect(nav + Gap, (1.0 - t) * whole.y + Gap, whole.x - nav - Gap * 2.0, high), active and t == 1.0)
+                if t == 1.0 { self.draw_message(page) }
+            }
+        }
+        self.draw_front()
+        if ui.has_title() { self.draw_buttons(whole) }
+        if not i.held and self.held != Nobody { self.held = Nobody; self.commit(); self.stale = true; ui.animate() }
+    }
+}
+
+type Result = Going | Good(String) | Bad(String)
+
+export first_look(): Look {
+    var l = look.plain()
+    l.set(params.GlassMode, 1.0)
+    l
+}
+
+// Below its button, or above it if there is no room
+near(from: Rect, wide: f32, high: f32, whole: Point): Rect {
+    let below = from.y + from.h + 6.0
+    let y = if below + high < whole.y - 8.0 { below } else if from.y - high - 6.0 > 8.0 { from.y - high - 6.0 } else { whole.y - high - 8.0 }
+    Rect(from.x.min(whole.x - wide - 10.0).max(8.0), y, wide, high)
+}
+
+options(n: usize): Vec[String] {
+    var list = Vec[String].new()
+    for o in params.Options[n].split("|") { list.push(String.from(o)) }
+    list
+}
+option(n: usize, i: usize): String = String.from(params.Options[n].split("|").nth(i) else "")
+
+push_color(edit to: Vec[u8], c: (f32, f32, f32)) { for v in [c.0, c.1, c.2, 1.0] { to.push(u8((v * 255.0).round())) } }
+
+// Hue, how colorful and how bright, each from 0 to 1
+export of_hue(h: f32, s: f32, v: f32): (f32, f32, f32) {
+    let part = (n: f32) => {
+        let k = (n + (h - h.floor()) * 6.0) % 6.0
+        v - v * s * k.min(4.0 - k).min(1.0).max(0.0)
+    }
+    (part(5.0), part(3.0), part(1.0))
+}
+export hue_of(r: f32, g: f32, b: f32): (f32, f32, f32) {
+    let (most, least) = (r.max(g).max(b), r.min(g).min(b))
+    let wide = most - least
+    if wide <= 0.0 { return (0.0, 0.0, most) }
+    let h = if most == r { (g - b) / wide } else if most == g { 2.0 + (b - r) / wide } else { 4.0 + (r - g) / wide }
+    ((h + 6.0) % 6.0 / 6.0, wide / most, most)
+}
+
+// Puts what `body` adds at a fixed place, over everything that is drawn directly.
+at(place: Rect, body: () -> ()) {
+    ui.column(width: Fill, height: Fill) {
+        ui.column(height: Exact(place.y)) { }
+        ui.row {
+            ui.column(width: Exact(place.x)) { }
+            ui.column(width: Exact(place.w)) { body() }
+        }
+    }
+}

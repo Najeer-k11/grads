@@ -1,0 +1,103 @@
+// Files: photos, films, looks, and the folders that they are in. What differs
+// from system to system is in `system.ae`. All of it may take long, so call it
+// from a job.
+import core.ptr
+import std.fs
+import grads.system
+import grads.engine.Picture
+
+extern "c" {
+    open_folder(name: str): *var u8 = "ae_sys_open_folder"
+    next_entry(folder: *var u8): *u8 = "ae_sys_next_entry"
+    close_folder(folder: *var u8): i32 = "ae_sys_close_folder"
+}
+
+// ---- Photos and films
+
+export const MostAcross: u32 = 4096
+
+// Reads a photo. ffmpeg knows every format; the system may know some itself.
+export read_photo(path: str): Picture? {
+    if system.read_photo(path, MostAcross) is Some(p) { return Some(move p) }
+    let filter: String = "scale='min({MostAcross},iw)':'min({MostAcross},ih)':force_original_aspect_ratio=decrease"
+    var words = Vec[String].new()
+    for w in ["-v", "error", "-nostdin", "-i"] { words.push(String.from(w)) }
+    words.push(String.from(path))
+    for w in ["-frames:v", "1", "-vf"] { words.push(String.from(w)) }
+    words.push(move filter)
+    for w in ["-f", "image2pipe", "-c:v", "pam", "-pix_fmt", "rgba", "-"] { words.push(String.from(w)) }
+    // Another process does that, so a broken file can't harm this one.
+    var p = system.open_program("ffmpeg", words, false) else { return None }
+    let bytes = p.read_all(usize(MostAcross) * usize(MostAcross) * 4 + 4096)
+    if not p.end() { return None }
+
+    // Before the pixels there are some lines of text.
+    let Some(end) = bytes[0..<bytes.len.min(400)].find("ENDHDR\n".bytes()) else { return None }
+    let head = String.from_utf8_lossy(bytes[0..<end])
+    var (width, height) = (0usize, 0usize)
+    for line in head.lines() {
+        if line.split_once(" ") is Some((name, value)) {
+            if name == "WIDTH" { width = parse[usize](value) else 0 }
+            if name == "HEIGHT" { height = parse[usize](value) else 0 }
+        }
+    }
+    let from = end + 7
+    if width == 0 or height == 0 or bytes.len - from != width * height * 4 { return None }
+    Some(Picture(u32(width), u32(height), Vec[u8].from(bytes[from..<bytes.len])))
+}
+
+// Starts to write a film. It gets the pixels of one frame after the other.
+export open_film(file: str, format: str, width: u32, height: u32, rate: u32): system.Program? {
+    var words = Vec[String].new()
+    let start: String = "-v error -y -f rawvideo -pix_fmt rgba -s {width}x{height} -r {rate} -i - {format}"
+    for w in start.split_whitespace() { words.push(String.from(w)) }
+    words.push(String.from(file))
+    system.open_program("ffmpeg", words, true)
+}
+
+// ---- Folders
+
+export looks_folder(): String = "{system.data_folder()}/looks"
+export photos_folder(): String = "{system.data_folder()}/photos"
+
+// The names of all files in a folder
+export names_in(folder: str): Vec[String] {
+    var names = Vec[String].new()
+    trust "an entry is copied before the next one is read" {
+        let open = open_folder(folder)
+        if open.is_null() { return names }
+        repeat {
+            let entry = next_entry(open)
+            if entry.is_null() { break }
+            let name = ptr.text(entry)
+            if name != "." and name != ".." { names.push(move name) }
+        }
+        close_folder(open)
+    }
+    names
+}
+
+// Makes a folder, and those that it is in
+export make_folder(path: str) {
+    for (i, c) in path.char_indices() { if (c == '/' or c == '\\') and i > 0 { system.new_folder(path[0..<i]) } }
+    system.new_folder(path)
+}
+
+// The saved looks, the newest first
+export saved_looks(): Vec[String] {
+    let folder = looks_folder()
+    var names = Vec[String].new()
+    for name in names_in(folder) { if name.ends_with(".look") { names.push("{folder}/{name}") } }
+    names.sort_by((a, b) => b.cmp(a))
+    names
+}
+
+// A name that no file has yet
+export free_name(folder: str, start: str, ending: str): String {
+    var n = 1
+    repeat {
+        let name: String = if n == 1 { "{folder}/{start}.{ending}" } else { "{folder}/{start}-{n}.{ending}" }
+        if not fs.exists(name) { return name }
+        n += 1
+    }
+}

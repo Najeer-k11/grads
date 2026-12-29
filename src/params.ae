@@ -1,0 +1,650 @@
+// Made by tools/make.py, where the table of all settings is.
+
+export type Kind = Slide | Switch | Choice | Ink
+Kind can Eq, Copy, Debug
+
+// `rules` says when a setting can be seen: pairs of another setting and the
+// values that it may have, one bit for each. Bits of 0 mean that there is no rule.
+export type Param {
+    export kind: Kind, export low: f32, export high: f32, export start: f32, export digits: u32
+    export rules: [(usize, u32); 3]
+} can Copy
+
+export type Section { export first: usize, export end: usize } can Copy
+
+export const ImageOver: usize = 0
+export const ImageBlend: usize = 1
+export const ImageZoom: usize = 2
+export const ImageX: usize = 3
+export const ImageY: usize = 4
+export const PatternOn: usize = 5
+export const PatternStyle: usize = 6
+export const PatternInk: usize = 7
+export const PatternLayout: usize = 8
+export const PatternColumns: usize = 9
+export const PatternRows: usize = 10
+export const PatternGap: usize = 11
+export const PatternCorner: usize = 12
+export const PatternFamily: usize = 13
+export const PatternGeometric: usize = 14
+export const PatternOrganic: usize = 15
+export const PatternMemphis: usize = 16
+export const PatternScale: usize = 17
+export const PatternSpacing: usize = 18
+export const PatternTurn: usize = 19
+export const PatternStroke: usize = 20
+export const PatternWidth: usize = 21
+export const Shape: usize = 22
+export const Angle: usize = 23
+export const CenterX: usize = 24
+export const CenterY: usize = 25
+export const Warp: usize = 26
+export const Flow: usize = 27
+export const Scale: usize = 28
+export const Detail: usize = 29
+export const Contrast: usize = 30
+export const Seed: usize = 31
+export const Softness: usize = 32
+export const Aberration: usize = 33
+export const LightMode: usize = 34
+export const LightAmount: usize = 35
+export const LightRadius: usize = 36
+export const LightDensity: usize = 37
+export const LightBands: usize = 38
+export const LightScale: usize = 39
+export const LightX: usize = 40
+export const LightY: usize = 41
+export const WavesOn: usize = 42
+export const WavesPush: usize = 43
+export const WavesOften: usize = 44
+export const WavesSharp: usize = 45
+export const WavesPhase: usize = 46
+export const WavesFade: usize = 47
+export const WavesX: usize = 48
+export const WavesY: usize = 49
+export const BlobsOn: usize = 50
+export const BlobsLayout: usize = 51
+export const BlobsCount: usize = 52
+export const BlobsDensity: usize = 53
+export const BlobsShape: usize = 54
+export const BlobsSize: usize = 55
+export const BlobsSpread: usize = 56
+export const BlobsSoft: usize = 57
+export const BlobsMerge: usize = 58
+export const BlobsBlend: usize = 59
+export const BlobsDrift: usize = 60
+export const BlobsSeed: usize = 61
+export const GlassMode: usize = 62
+export const GlassAmount: usize = 63
+export const GlassStrips: usize = 64
+export const GlassCells: usize = 65
+export const GlassRings: usize = 66
+export const GlassScale: usize = 67
+export const GlassBumps: usize = 68
+export const GlassShadow: usize = 69
+export const GlassShine: usize = 70
+export const GlassX: usize = 71
+export const GlassY: usize = 72
+export const GlassPhase: usize = 73
+export const GlassFade: usize = 74
+export const PixelOn: usize = 75
+export const PixelSize: usize = 76
+export const DitherOn: usize = 77
+export const DitherKind: usize = 78
+export const DitherScale: usize = 79
+export const DitherLevels: usize = 80
+export const DitherAmount: usize = 81
+export const HalftoneOn: usize = 82
+export const HalftoneStyle: usize = 83
+export const HalftoneCell: usize = 84
+export const HalftoneDot: usize = 85
+export const HalftoneStagger: usize = 86
+export const HalftonePaper: usize = 87
+export const HalftoneInk: usize = 88
+export const HalftoneEmboss: usize = 89
+export const PlaidOn: usize = 90
+export const PlaidColumn: usize = 91
+export const PlaidRow: usize = 92
+export const PlaidAcross: usize = 93
+export const PlaidDown: usize = 94
+export const PlaidBand: usize = 95
+export const PlaidAngle: usize = 96
+export const PlaidPaper: usize = 97
+export const PlaidBlend: usize = 98
+export const AsciiOn: usize = 99
+export const AsciiStyle: usize = 100
+export const AsciiSize: usize = 101
+export const AsciiHigh: usize = 102
+export const AsciiLight: usize = 103
+export const AsciiFill: usize = 104
+export const AsciiDensity: usize = 105
+export const AsciiScatter: usize = 106
+export const AsciiBehind: usize = 107
+export const AsciiAmount: usize = 108
+export const AsciiBlend: usize = 109
+export const GrainOn: usize = 110
+export const GrainAmount: usize = 111
+export const GrainSize: usize = 112
+export const GrainBlend: usize = 113
+
+export const Count: usize = 114
+// In blocks of four, as the shader reads them
+export const Blocks: usize = 29
+
+export const Sections: [Section; 14] = [Section(0, 5), Section(5, 22), Section(22, 32), Section(32, 34), Section(34, 42), Section(42, 50), Section(50, 62), Section(62, 75), Section(75, 77), Section(77, 82), Section(82, 90), Section(90, 99), Section(99, 110), Section(110, 114)]
+export const SectionNames: [str; 14] = [
+    "Image",
+    "Pattern",
+    "Gradient",
+    "Optics",
+    "Light",
+    "Waves",
+    "Blobs",
+    "Glass",
+    "Pixelate",
+    "Dither",
+    "Halftone",
+    "Plaid",
+    "ASCII",
+    "Grain"
+]
+
+export const Abouts: [str; 14] = [
+    "A photo as the base; the gradient lies over it.",
+    "Layout cuts the picture into tiles. Tile draws small shapes over it.",
+    "",
+    "",
+    "Glow, rays, a holographic sheen, and caustics.",
+    "Rings around a point. Displace moves the picture itself, a photo too.",
+    "Soft fields that add up where they meet. Drift moves them while Animate is on.",
+    "",
+    "",
+    "Fewer colors, with ordered, white or blue noise between them.",
+    "A grid of dots, as in print. How bright it is decides how large they are.",
+    "Woven bands, tinted by the picture below them.",
+    "Turns brightness into letters or signs, like art in a terminal.",
+    ""
+]
+
+export const Keys: [str; 114] = [
+    "ImageOver",
+    "ImageBlend",
+    "ImageZoom",
+    "ImageX",
+    "ImageY",
+    "PatternOn",
+    "PatternStyle",
+    "PatternInk",
+    "PatternLayout",
+    "PatternColumns",
+    "PatternRows",
+    "PatternGap",
+    "PatternCorner",
+    "PatternFamily",
+    "PatternGeometric",
+    "PatternOrganic",
+    "PatternMemphis",
+    "PatternScale",
+    "PatternSpacing",
+    "PatternTurn",
+    "PatternStroke",
+    "PatternWidth",
+    "Shape",
+    "Angle",
+    "CenterX",
+    "CenterY",
+    "Warp",
+    "Flow",
+    "Scale",
+    "Detail",
+    "Contrast",
+    "Seed",
+    "Softness",
+    "Aberration",
+    "LightMode",
+    "LightAmount",
+    "LightRadius",
+    "LightDensity",
+    "LightBands",
+    "LightScale",
+    "LightX",
+    "LightY",
+    "WavesOn",
+    "WavesPush",
+    "WavesOften",
+    "WavesSharp",
+    "WavesPhase",
+    "WavesFade",
+    "WavesX",
+    "WavesY",
+    "BlobsOn",
+    "BlobsLayout",
+    "BlobsCount",
+    "BlobsDensity",
+    "BlobsShape",
+    "BlobsSize",
+    "BlobsSpread",
+    "BlobsSoft",
+    "BlobsMerge",
+    "BlobsBlend",
+    "BlobsDrift",
+    "BlobsSeed",
+    "GlassMode",
+    "GlassAmount",
+    "GlassStrips",
+    "GlassCells",
+    "GlassRings",
+    "GlassScale",
+    "GlassBumps",
+    "GlassShadow",
+    "GlassShine",
+    "GlassX",
+    "GlassY",
+    "GlassPhase",
+    "GlassFade",
+    "PixelOn",
+    "PixelSize",
+    "DitherOn",
+    "DitherKind",
+    "DitherScale",
+    "DitherLevels",
+    "DitherAmount",
+    "HalftoneOn",
+    "HalftoneStyle",
+    "HalftoneCell",
+    "HalftoneDot",
+    "HalftoneStagger",
+    "HalftonePaper",
+    "HalftoneInk",
+    "HalftoneEmboss",
+    "PlaidOn",
+    "PlaidColumn",
+    "PlaidRow",
+    "PlaidAcross",
+    "PlaidDown",
+    "PlaidBand",
+    "PlaidAngle",
+    "PlaidPaper",
+    "PlaidBlend",
+    "AsciiOn",
+    "AsciiStyle",
+    "AsciiSize",
+    "AsciiHigh",
+    "AsciiLight",
+    "AsciiFill",
+    "AsciiDensity",
+    "AsciiScatter",
+    "AsciiBehind",
+    "AsciiAmount",
+    "AsciiBlend",
+    "GrainOn",
+    "GrainAmount",
+    "GrainSize",
+    "GrainBlend"
+]
+
+export const Labels: [str; 114] = [
+    "Gradient",
+    "Blend",
+    "Zoom",
+    "Move X",
+    "Move Y",
+    "Enable",
+    "Style",
+    "Color",
+    "Layout",
+    "Columns",
+    "Rows",
+    "Gap",
+    "Corners",
+    "Family",
+    "Type",
+    "Type",
+    "Type",
+    "Scale",
+    "Spacing",
+    "Rotation",
+    "Stroke",
+    "Width",
+    "Shape",
+    "Angle",
+    "Center X",
+    "Center Y",
+    "Warp",
+    "Flow",
+    "Scale",
+    "Detail",
+    "Contrast",
+    "Variation",
+    "Softness",
+    "Aberration",
+    "Mode",
+    "Intensity",
+    "Radius",
+    "Density",
+    "Bands",
+    "Scale",
+    "Source X",
+    "Source Y",
+    "Enable",
+    "Displace",
+    "Frequency",
+    "Sharpness",
+    "Phase",
+    "Falloff",
+    "Origin X",
+    "Origin Y",
+    "Enable",
+    "Layout",
+    "Count",
+    "Density",
+    "Shape",
+    "Size",
+    "Spread",
+    "Softness",
+    "Merge",
+    "Blend",
+    "Drift",
+    "Variation",
+    "Mode",
+    "Amount",
+    "Strips",
+    "Cells",
+    "Rings",
+    "Scale",
+    "Bumpiness",
+    "Shadows",
+    "Highlights",
+    "Origin X",
+    "Origin Y",
+    "Phase",
+    "Falloff",
+    "Enable",
+    "Size",
+    "Enable",
+    "Algorithm",
+    "Pattern scale",
+    "Color levels",
+    "Strength",
+    "Enable",
+    "Style",
+    "Cell size",
+    "Dot scale",
+    "Stagger rows",
+    "Paper",
+    "Paper color",
+    "Emboss",
+    "Enable",
+    "Column size",
+    "Row size",
+    "Columns",
+    "Rows",
+    "Band width",
+    "Angle",
+    "Paper",
+    "Blend mode",
+    "Enable",
+    "Style",
+    "Size",
+    "Cell height",
+    "Exposure",
+    "Fill",
+    "Density",
+    "Scatter",
+    "Background",
+    "Opacity",
+    "Blending",
+    "Enable",
+    "Amount",
+    "Size",
+    "Blend"
+]
+
+export const Options: [str; 114] = [
+    "",
+    "Normal|Multiply|Screen|Overlay|Soft light|Hard light|Color|Difference|Exclusion",
+    "",
+    "",
+    "",
+    "",
+    "Layout|Tile",
+    "",
+    "Bento grid|Rounded grid|Mosaic|Circle grid",
+    "",
+    "",
+    "",
+    "",
+    "Geometric|Organic|Memphis",
+    "Dots|Grid / lines|Checkerboard|Triangles|Diagonal stripes|Concentric rings",
+    "Scattered shapes|Waves|Blobs|Squiggles",
+    "Memphis mix|Confetti|Terrazzo",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "Linear|Radial|Conic|Mesh|Warped Field|Twin Radial",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "None|Glow|Light rays|Iridescence|Caustics",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "Scatter|Particles",
+    "",
+    "",
+    "Circle|Squircle|Diamond|Organic",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "None|Fluted Glass|Glass Mosaic|Ripple Glass|Frosted Glass",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "Ordered|White noise|Blue noise",
+    "",
+    "",
+    "",
+    "",
+    "Dots|Rings|Dots + squares|Uniform grid|Triangles|Rhombus",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "Normal|Multiply|Screen|Overlay|Soft light|Hard light|Color|Difference|Exclusion",
+    "",
+    "Characters|Blocks|Dots|Lines|Cross|Diagonal",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "Normal|Screen|Add",
+    "",
+    "",
+    "",
+    "Additive|Overlay|Soft light|Multiply|Screen|Difference|Exclusion"
+]
+
+export const ImageSection: usize = 0
+export const PatternSection: usize = 1
+export const GradientSection: usize = 2
+export const OpticsSection: usize = 3
+export const LightSection: usize = 4
+export const WavesSection: usize = 5
+export const BlobsSection: usize = 6
+export const GlassSection: usize = 7
+export const PixelateSection: usize = 8
+export const DitherSection: usize = 9
+export const HalftoneSection: usize = 10
+export const PlaidSection: usize = 11
+export const AsciiSection: usize = 12
+export const GrainSection: usize = 13
+
+export const Params: [Param; 114] = [
+    Param(Kind.Slide, 0.0, 1.0, 0.6, 2, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Choice, 0.0, 8.0, 4.0, 0, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 1.0, 4.0, 1.0, 2, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.5, 2, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.5, 2, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Switch, 0.0, 1.0, 0.0, 0, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Choice, 0.0, 1.0, 0.0, 0, [(5, 2), (0, 0), (0, 0)]),
+    Param(Kind.Ink, 0.0, 16777215.0, 0.0, 0, [(5, 2), (0, 0), (0, 0)]),
+    Param(Kind.Choice, 0.0, 3.0, 1.0, 0, [(5, 2), (6, 1), (0, 0)]),
+    Param(Kind.Slide, 3.0, 12.0, 5.0, 0, [(5, 2), (6, 1), (0, 0)]),
+    Param(Kind.Slide, 3.0, 14.0, 5.0, 0, [(5, 2), (6, 1), (0, 0)]),
+    Param(Kind.Slide, 0.0, 40.0, 5.0, 0, [(5, 2), (6, 1), (0, 0)]),
+    Param(Kind.Slide, 0.0, 50.0, 40.0, 0, [(5, 2), (6, 1), (8, 7)]),
+    Param(Kind.Choice, 0.0, 2.0, 0.0, 0, [(5, 2), (6, 2), (0, 0)]),
+    Param(Kind.Choice, 0.0, 5.0, 0.0, 0, [(5, 2), (6, 2), (13, 1)]),
+    Param(Kind.Choice, 0.0, 3.0, 0.0, 0, [(5, 2), (6, 2), (13, 2)]),
+    Param(Kind.Choice, 0.0, 2.0, 0.0, 0, [(5, 2), (6, 2), (13, 4)]),
+    Param(Kind.Slide, 2.0, 32.0, 6.0, 0, [(5, 2), (6, 2), (0, 0)]),
+    Param(Kind.Slide, 12.0, 120.0, 36.0, 0, [(5, 2), (6, 2), (0, 0)]),
+    Param(Kind.Slide, 0.0, 360.0, 20.0, 0, [(5, 2), (6, 2), (0, 0)]),
+    Param(Kind.Switch, 0.0, 1.0, 0.0, 0, [(5, 2), (6, 2), (0, 0)]),
+    Param(Kind.Slide, 0.5, 8.0, 1.5, 1, [(5, 2), (6, 2), (20, 2)]),
+    Param(Kind.Choice, 0.0, 5.0, 0.0, 0, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 360.0, 220.0, 0, [(22, 1), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.5, 2, [(22, 38), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.5, 2, [(22, 38), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 2.0, 0.3, 2, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.0, 2, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.4, 4.0, 1.3, 2, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 6.0, 1.0, 0, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.5, 3.0, 1.1, 2, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 99.0, 7.0, 0, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.0, 2, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.0, 2, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Choice, 0.0, 4.0, 0.0, 0, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.6, 2, [(34, 30), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.5, 2, [(34, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.5, 2, [(34, 4), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.5, 2, [(34, 8), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.5, 2, [(34, 16), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.5, 2, [(34, 6), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.3, 2, [(34, 6), (0, 0), (0, 0)]),
+    Param(Kind.Switch, 0.0, 1.0, 0.0, 0, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.0, 2, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.5, 2, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.5, 2, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.0, 2, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.35, 2, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.5, 2, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.5, 2, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Switch, 0.0, 1.0, 0.0, 0, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Choice, 0.0, 1.0, 0.0, 0, [(50, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 1.0, 8.0, 3.0, 0, [(50, 2), (51, 1), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.45, 2, [(50, 2), (51, 2), (0, 0)]),
+    Param(Kind.Choice, 0.0, 3.0, 0.0, 0, [(50, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.05, 1.0, 0.32, 2, [(50, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.45, 2, [(50, 2), (51, 1), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.55, 2, [(50, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.8, 2, [(50, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 1.0, 2, [(50, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.0, 2, [(50, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 99.0, 3.0, 0, [(50, 2), (0, 0), (0, 0)]),
+    Param(Kind.Choice, 0.0, 4.0, 0.0, 0, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.55, 2, [(62, 30), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 2.0, 40.0, 18.0, 0, [(62, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 3.0, 60.0, 18.0, 0, [(62, 4), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 4.0, 60.0, 14.0, 0, [(62, 8), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 2.0, 40.0, 12.0, 0, [(62, 16), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.5, 2, [(62, 16), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.3, 2, [(62, 14), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.12, 2, [(62, 14), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.5, 2, [(62, 8), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.5, 2, [(62, 8), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.0, 2, [(62, 8), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.35, 2, [(62, 8), (0, 0), (0, 0)]),
+    Param(Kind.Switch, 0.0, 1.0, 0.0, 0, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 8.0, 400.0, 64.0, 0, [(75, 2), (0, 0), (0, 0)]),
+    Param(Kind.Switch, 0.0, 1.0, 0.0, 0, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Choice, 0.0, 2.0, 0.0, 0, [(77, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 1.0, 12.0, 4.0, 0, [(77, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 2.0, 16.0, 4.0, 0, [(77, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 1.0, 2, [(77, 2), (0, 0), (0, 0)]),
+    Param(Kind.Switch, 0.0, 1.0, 0.0, 0, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Choice, 0.0, 5.0, 0.0, 0, [(82, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 4.0, 200.0, 50.0, 0, [(82, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.2, 1.0, 1.0, 2, [(82, 2), (0, 0), (0, 0)]),
+    Param(Kind.Switch, 0.0, 1.0, 0.0, 0, [(82, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.2, 2, [(82, 2), (0, 0), (0, 0)]),
+    Param(Kind.Ink, 0.0, 16777215.0, 16777215.0, 0, [(82, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.0, 2, [(82, 2), (0, 0), (0, 0)]),
+    Param(Kind.Switch, 0.0, 1.0, 0.0, 0, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 4.0, 200.0, 48.0, 0, [(90, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 4.0, 200.0, 48.0, 0, [(90, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.55, 2, [(90, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.55, 2, [(90, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.02, 1.0, 1.0, 2, [(90, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 180.0, 0.0, 0, [(90, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.7, 2, [(90, 2), (0, 0), (0, 0)]),
+    Param(Kind.Choice, 0.0, 8.0, 1.0, 0, [(90, 2), (0, 0), (0, 0)]),
+    Param(Kind.Switch, 0.0, 1.0, 0.0, 0, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Choice, 0.0, 5.0, 0.0, 0, [(99, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 4.0, 72.0, 14.0, 0, [(99, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 1.0, 2.5, 1.85, 2, [(99, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.25, 2.5, 1.0, 2, [(99, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.5, 1.0, 2, [(99, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 2.0, 64.0, 64.0, 0, [(99, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.0, 2, [(99, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 0.2, 2, [(99, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 1.0, 1.0, 2, [(99, 2), (0, 0), (0, 0)]),
+    Param(Kind.Choice, 0.0, 2.0, 0.0, 0, [(99, 2), (0, 0), (0, 0)]),
+    Param(Kind.Switch, 0.0, 1.0, 1.0, 0, [(0, 0), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.0, 0.3, 0.1, 2, [(110, 2), (0, 0), (0, 0)]),
+    Param(Kind.Slide, 0.5, 3.0, 1.0, 2, [(110, 2), (0, 0), (0, 0)]),
+    Param(Kind.Choice, 0.0, 6.0, 0.0, 0, [(110, 2), (0, 0), (0, 0)])
+]

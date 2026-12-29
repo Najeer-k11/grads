@@ -1,0 +1,459 @@
+// What Grads needs from the system, on Windows: other programs, the file
+// dialog, a picture from the clipboard, and the folders of the user. All of it
+// comes from Windows itself. `system.ae` has the same for Linux.
+import core.ptr
+import std.env
+import std.ui.gpu
+import grads.files
+import grads.engine.Picture
+
+// A handle of Windows is a number here, and 0 is none.
+extern "c" {
+    type Security { size: u32, unused: u32, who: u64, inherit: i32, unused_too: u32 }
+    type Startup {
+        size: u32, unused: u32, names: [u64; 3], place: [u32; 7], flags: u32, show: u16, more: u16, unused_too: u32, data: u64
+        input: u64, output: u64, errors: u64
+    }
+    type Started { process: u64, thread: u64, id: u32, thread_id: u32 }
+
+    lock(edit it: u64) = "AcquireSRWLockExclusive"
+    unlock(edit it: u64) = "ReleaseSRWLockExclusive"
+    new_pipe(edit from: u64, edit to: u64, edit rights: Security, size: u32): i32 = "CreatePipe"
+    set_handle(handle: u64, which: u32, what: u32): i32 = "SetHandleInformation"
+    close_handle(handle: u64): i32 = "CloseHandle"
+    open_file(name: [u16], access: u32, share: u32, edit rights: Security, how: u32, flags: u32, like: u64): u64 = "CreateFileW"
+    new_process(
+        name: [u16], edit command: [u16], rights: u64, thread_rights: u64, inherit: i32, flags: u32, variables: u64, folder: u64,
+        edit start: Startup, edit started: Started
+    ): i32 = "CreateProcessW"
+    write_file(file: u64, from: [u8], size: u32, edit done: u32, later: u64): i32 = "WriteFile"
+    read_file(file: u64, edit to: [u8], size: u32, edit done: u32, later: u64): i32 = "ReadFile"
+    wait_for(handle: u64, milliseconds: u32): u32 = "WaitForSingleObject"
+    end_of(process: u64, edit code: u32): i32 = "GetExitCodeProcess"
+    find_file(places: *u16, name: [u16], ending: u64, room: u32, edit to: [u16], part: u64): u32 = "SearchPathW"
+    program_name(module: u64, edit to: [u16], room: u32): u32 = "GetModuleFileNameW"
+    this_process(): u32 = "GetCurrentProcessId"
+
+    to_wide(page: u32, flags: u32, from: [u8], size: i32, edit to: [u16], room: i32): i32 = "MultiByteToWideChar"
+    to_narrow(page: u32, flags: u32, from: *u16, size: i32, edit to: [u8], room: i32, other: u64, used: u64): i32 = "WideCharToMultiByte"
+    wide_length(text: *u16): usize = "wcslen"
+
+    lock_memory(memory: u64): *u8 = "GlobalLock"
+    unlock_memory(memory: u64): i32 = "GlobalUnlock"
+    memory_size(memory: u64): usize = "GlobalSize"
+    folder_new(name: str): i32 = "ae_sys_make_folder"
+    seconds_now(to: u64): i64 = "_time64"
+}
+
+extern "c" from "user32" {
+    front_window(): u64 = "GetForegroundWindow"
+    owner_of(window: u64, edit process: u32): u32 = "GetWindowThreadProcessId"
+    open_clipboard(window: u64): i32 = "OpenClipboard"
+    close_clipboard(): i32 = "CloseClipboard"
+    clipboard_data(format: u32): u64 = "GetClipboardData"
+    format_named(name: [u16]): u32 = "RegisterClipboardFormatW"
+}
+
+extern "c" from "comdlg32" {
+    type Question {
+        size: u32, unused: u32, owner: u64, program: u64, filter: *u16, own_filter: u64, own_size: u32, chosen: u32
+        file: *var u16, room: u32, unused_2: u32, title_of: u64, title_room: u32, unused_3: u32, folder: u64, title: *u16
+        flags: u32, offset: u16, ending: u16, usual_ending: u64, data: u64, hook: u64, look: u64, reserved: u64, number: u32, more: u32
+    }
+    ask(edit q: Question): i32 = "GetOpenFileNameW"
+}
+
+extern "c" from "shell32" {
+    type Work { window: u64, what: u32, unused: u32, from: *u16, to: u64, flags: u16, unused_2: u16, stopped: i32, names: u64, title: u64 }
+    do_work(edit w: Work): i32 = "SHFileOperationW"
+    execute(window: u64, verb: [u16], file: [u16], words: u64, folder: u64, show: i32): u64 = "ShellExecuteW"
+    known_folder(id: [u8], flags: u32, user: u64, edit path: *u16): i32 = "SHGetKnownFolderPath"
+    dropped_file(drop: u64, number: u32, edit to: [u16], room: u32): u32 = "DragQueryFileW"
+}
+
+extern "c" from "ole32" {
+    free_text(text: *u16) = "CoTaskMemFree"
+}
+
+// ---- Texts of Windows have 16 bits for each part, and a 0 at the end.
+
+wide(text: str): Vec[u16] {
+    var made = Vec[u16].filled(0, len: text.len + 1)
+    if text.len > 0 { trust "it never gets longer" { to_wide(65001, 0, text.bytes(), i32(text.len), edit made, i32(text.len)) } }
+    made
+}
+
+// The same for the name of a file, which some parts of Windows only take with \
+wide_path(path: str): Vec[u16] {
+    var made = wide(path)
+    for i in 0..<made.len { if made[i] == 47 { made[i] = 92 } }
+    made
+}
+
+narrow(text: *u16): String {
+    trust "there is a 0 at the end, and one part never has more than 3 bytes" {
+        let size = wide_length(text)
+        if size == 0 { return String.new() }
+        var made = Vec[u8].filled(0, len: size * 3)
+        let n = to_narrow(65001, 0, text, i32(size), edit made, i32(made.len), 0, 0)
+        String.from_utf8_lossy(made[0..<usize(n.max(0))])
+    }
+}
+
+narrow_list(edit text: Vec[u16]): String = trust "the list has a 0 at its end" { narrow(ptr.of(edit text[0])) }
+
+// ---- Other programs
+
+export const NoFfmpeg: str = "Films need ffmpeg.exe next to grads.exe"
+// Not every ffmpeg for Windows has the faster one, SVT-AV1.
+export const Av1: str = "-c:v libaom-av1 -cpu-used 8 -row-mt 1 -crf 22 -pix_fmt yuv420p10le -movflags +faststart"
+
+// The programs that a new one shares its open ends with must not get those of
+// another one, so they are started one after the other.
+static var Starting: u64 = 0
+
+export prepare() { }
+
+// Looks next to this program and then in PATH, but never in the folder that
+// the program was started in.
+find_program(name: str): Vec[u16]? {
+    trust "the lists are as long as they say" {
+        var own = Vec[u16].filled(0, len: 4096)
+        program_name(0, edit own, 4096)
+        let path = narrow_list(edit own)
+        var end = 0usize
+        for (i, c) in path.char_indices() { if c == '\\' { end = i } }
+        var found = Vec[u16].filled(0, len: 4096)
+        let file: String = "{name}.exe"
+        for places in [String.from(path[0..<end]), String.from(env.get("PATH") else "")] {
+            if places.is_empty() { continue }
+            var where_to = wide(places)
+            let n = find_file(ptr.of(edit where_to[0]), wide(file), 0, 4096, edit found, 0)
+            if n > 0 and n < 4096 { return Some(move found) }
+        }
+        None
+    }
+}
+
+// A word of a command, as the programs of Windows take it apart
+quoted(text: str): String {
+    var made = String.from("\"")
+    var slashes = 0
+    for c in text.chars() {
+        if c == '"' { for _ in 0..=slashes { made.push('\\') } }
+        slashes = if c == '\\' { slashes + 1 } else { 0 }
+        made.push(c)
+    }
+    for _ in 0..<slashes { made.push('\\') }
+    made.push('"')
+    made
+}
+
+// A program whose input or output is here
+export type Program { process: u64, pipe: u64, open: bool }
+
+// Starts a program, which gets its input from here or writes its output here.
+export open_program(name: str, words: [String], writes: bool): Program? {
+    let Some(file) = find_program(name) else { return None }
+    var text = quoted(name)
+    for w in words { text.push(' '); text.push_str(quoted(w)) }
+    var command = wide(text)
+    trust "each handle is closed once, and the program gets its own copies" {
+        lock(edit Starting)
+        var rights = Security(24, 0, 0, 1, 0)
+        var (from, to) = (0u64, 0u64)
+        if new_pipe(edit from, edit to, edit rights, 1 << 20) == 0 { unlock(edit Starting); return None }
+        let (here, there) = if writes { (to, from) } else { (from, to) }
+        set_handle(here, 1, 0)
+        let nothing = open_file(wide("NUL"), 0xC0000000, 3, edit rights, 3, 0, 0)
+        var start = Startup(
+            104, 0, [0; 3], [0; 7], 0x100, 0, 0, 0, 0, if writes { there } else { nothing }, if writes { nothing } else { there }, nothing
+        )
+        var made = Started(0, 0, 0, 0)
+        // Without a console window
+        let good = new_process(file, edit command, 0, 0, 1, 0x08000000, 0, 0, edit start, edit made) != 0
+        close_handle(there)
+        close_handle(nothing)
+        unlock(edit Starting)
+        if not good { close_handle(here); return None }
+        close_handle(made.thread)
+        Some(Program(made.process, here, true))
+    }
+}
+
+Program has {
+    export write(edit self, bytes: [u8]): bool {
+        var from = 0usize
+        while from < bytes.len {
+            var done = 0u32
+            let part = (bytes.len - from).min(1 << 20)
+            let good = trust "the part is inside of the list" { write_file(self.pipe, bytes[from..<from + part], u32(part), edit done, 0) != 0 }
+            if not good or done == 0 { return false }
+            from += usize(done)
+        }
+        true
+    }
+
+    // Everything that it writes, up to a limit
+    export read_all(edit self, most: usize): Vec[u8] {
+        var made = Vec[u8].new()
+        var part = Vec[u8].filled(0, len: 1 << 18)
+        while made.len < most {
+            var done = 0u32
+            let good = trust "the list is as long as it says" { read_file(self.pipe, edit part, u32(part.len), edit done, 0) != 0 }
+            if not good or done == 0 { break }
+            made.extend_from(part[0..<usize(done)])
+        }
+        made
+    }
+
+    // Waits for its end. Returns whether all went well.
+    export end(edit self): bool {
+        if not self.open { return false }
+        self.open = false
+        trust "the handles are only closed once" {
+            close_handle(self.pipe)
+            wait_for(self.process, 0xFFFFFFFF)
+            var code = 1u32
+            end_of(self.process, edit code)
+            close_handle(self.process)
+            code == 0
+        }
+    }
+}
+
+// ---- Photos. GDI+ is a part of Windows and reads PNG, JPEG, BMP, GIF and
+// TIFF; ffmpeg does the others.
+
+extern "c" from "gdiplus" {
+    type Begin { version: u32, unused: u32, say: u64, no_thread: i32, no_codecs: i32 }
+    type Area { x: i32, y: i32, w: i32, h: i32 }
+    type Pixels { width: u32, height: u32, row: i32, format: i32, start: *u8, reserved: u64 }
+
+    begin_drawing(edit token: u64, edit how: Begin, result: u64): i32 = "GdiplusStartup"
+    end_drawing(token: u64) = "GdiplusShutdown"
+    image_from_file(name: [u16], edit image: u64): i32 = "GdipCreateBitmapFromFile"
+    image_from_bitmap(bitmap: u64, colors: u64, edit image: u64): i32 = "GdipCreateBitmapFromHBITMAP"
+    new_image(width: i32, height: i32, row: i32, format: i32, from: u64, edit image: u64): i32 = "GdipCreateBitmapFromScan0"
+    free_image(image: u64): i32 = "GdipDisposeImage"
+    width_of(image: u64, edit width: u32): i32 = "GdipGetImageWidth"
+    height_of(image: u64, edit height: u32): i32 = "GdipGetImageHeight"
+    note_size(image: u64, id: u32, edit size: u32): i32 = "GdipGetPropertyItemSize"
+    note(image: u64, id: u32, size: u32, edit to: [u64]): i32 = "GdipGetPropertyItem"
+    turn(image: u64, how: i32): i32 = "GdipImageRotateFlip"
+    painter_of(image: u64, edit painter: u64): i32 = "GdipGetImageGraphicsContext"
+    free_painter(painter: u64): i32 = "GdipDeleteGraphics"
+    set_quality(painter: u64, mode: i32): i32 = "GdipSetInterpolationMode"
+    set_middle(painter: u64, mode: i32): i32 = "GdipSetPixelOffsetMode"
+    new_rules(edit rules: u64): i32 = "GdipCreateImageAttributes"
+    free_rules(rules: u64): i32 = "GdipDisposeImageAttributes"
+    set_edges(rules: u64, mode: i32, color: u32, clamp: i32): i32 = "GdipSetImageAttributesWrapMode"
+    draw(
+        painter: u64, image: u64, x: i32, y: i32, w: i32, h: i32, from_x: i32, from_y: i32, from_w: i32, from_h: i32, unit: i32, rules: u64,
+        stop: u64, data: u64
+    ): i32 = "GdipDrawImageRectRectI"
+    lock_pixels(image: u64, edit area: Area, how: u32, format: i32, edit pixels: Pixels): i32 = "GdipBitmapLockBits"
+    unlock_pixels(image: u64, edit pixels: Pixels): i32 = "GdipBitmapUnlockBits"
+}
+
+const Bgra: i32 = 0x26200A
+const Turned: u32 = 0x0112      // how the camera was held
+
+export read_photo(path: str, most: u32): Picture? = with_images() {
+    var image = 0u64
+    if trust "it is freed below" { image_from_file(wide_path(path), edit image) } != 0 { return None }
+    let made = picture_of(image, most)
+    trust "it isn't used after this" { free_image(image) }
+    made
+}
+
+// GDI+ has to be told when it is needed.
+with_images(f: () -> Picture?): Picture? {
+    trust "it ends after everything of it is gone" {
+        var token = 0u64
+        var how = Begin(1, 0, 0, 0, 0)
+        if begin_drawing(edit token, edit how, 0) != 0 { return None }
+        let made = f()
+        end_drawing(token)
+        made
+    }
+}
+
+// The pixels of an image, made smaller if there are too many
+picture_of(image: u64, most: u32): Picture? {
+    trust "the pixels are copied before they are unlocked, and what is made here is freed here" {
+        // The note is a record: a number, a size, a kind, and where the value is.
+        var size = 0u32
+        if note_size(image, Turned, edit size) == 0 and size >= 26 and size < 4096 {
+            var room = Vec[u64].filled(0, len: usize(size) / 8 + 1)
+            if note(image, Turned, size, edit room) == 0 {
+                let how = ptr.from_address[u16](usize(room[2])).read()
+                let turns: [i32; 9] = [0, 0, 4, 2, 6, 5, 1, 7, 3]
+                if how >= 2 and how <= 8 { turn(image, turns[usize(how)]) }
+            }
+        }
+        var (w, h) = (0u32, 0u32)
+        width_of(image, edit w)
+        height_of(image, edit h)
+        if w == 0 or h == 0 { return None }
+        if w <= most and h <= most { return pixels_of(image, w, h) }
+
+        let by = f64(most) / f64(w.max(h))
+        let (to_w, to_h) = (u32((f64(w) * by).round()).max(1), u32((f64(h) * by).round()).max(1))
+        var (small, painter, rules) = (0u64, 0u64, 0u64)
+        if new_image(i32(to_w), i32(to_h), 0, Bgra, 0, edit small) != 0 { return None }
+        painter_of(small, edit painter)
+        new_rules(edit rules)
+        set_quality(painter, 7)
+        set_middle(painter, 2)
+        // Mirrored at the edges, so that they don't get lighter
+        set_edges(rules, 3, 0, 0)
+        let good = draw(painter, image, 0, 0, i32(to_w), i32(to_h), 0, 0, i32(w), i32(h), 2, rules, 0, 0) == 0
+        free_rules(rules)
+        free_painter(painter)
+        let made = if good { pixels_of(small, to_w, to_h) } else { None }
+        free_image(small)
+        made
+    }
+}
+
+pixels_of(image: u64, w: u32, h: u32): Picture? {
+    trust "the pixels stay where they are until they are unlocked" {
+        var area = Area(0, 0, i32(w), i32(h))
+        var p = Pixels(0, 0, 0, 0, null, 0)
+        if lock_pixels(image, edit area, 1, Bgra, edit p) != 0 { return None }
+        var made = Vec[u8].with_capacity(usize(w) * usize(h) * 4)
+        for y in 0..<usize(h) {
+            let row = ptr.from_address[u8](usize(i64(p.start.address()) + i64(y) * i64(p.row)))
+            for x in 0..<usize(w) {
+                for c in [2usize, 1, 0, 3] { made.push(row.offset(x * 4 + c).read()) }
+            }
+        }
+        unlock_pixels(image, edit p)
+        Some(Picture(w, h, move made))
+    }
+}
+
+// ---- The desktop
+
+// The window of this program, if it is the one that is used
+own_window(): u64 {
+    trust "this only asks" {
+        let window = front_window()
+        var process = 0u32
+        owner_of(window, edit process)
+        if process == this_process() { window } else { 0 }
+    }
+}
+
+export ask_for_photo(): String? {
+    // Pairs of a name and what it stands for, each with a 0 at its end
+    var filter = Vec[u16].new()
+    for part in ["Pictures", "*.png;*.jpg;*.jpeg;*.webp;*.avif;*.bmp;*.tif;*.tiff;*.gif", "All files", "*.*"] { filter.extend_from(wide(part)) }
+    filter.push(0)
+    var title = wide("Choose a photo")
+    var file = Vec[u16].filled(0, len: 32768)
+    trust "the texts live until the dialog is closed" {
+        // An existing file, and the folder of this program stays as it is
+        var q = Question(
+            152, 0, own_window(), 0, ptr.of(edit filter[0]), 0, 0, 1, ptr.of(edit file[0]), u32(file.len), 0, 0, 0, 0, 0, ptr.of(edit title[0]),
+            0x81808 | 4, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        )
+        if ask(edit q) == 0 { return None }
+    }
+    Some(narrow_list(edit file))
+}
+
+// Keeps a picture from the clipboard as a file. Returns its name. A file that
+// was copied in the Explorer is taken from where it is.
+export photo_from_clipboard(): String? {
+    trust "the clipboard is closed at the end, and nothing of it is used after that" {
+        if open_clipboard(own_window()) == 0 { return None }
+        var result: String? = None
+        var bytes = Vec[u8].new()
+        var picture: Picture? = None
+        let png = clipboard_data(format_named(wide("PNG")))
+        let drop = clipboard_data(15)
+        let bitmap = clipboard_data(2)
+        if png != 0 {
+            let start = lock_memory(png)
+            if not start.is_null() {
+                let size = memory_size(png)
+                bytes = Vec[u8].with_capacity(size)
+                for i in 0..<size { bytes.push(start.offset(i).read()) }
+                unlock_memory(png)
+            }
+        } else if drop != 0 {
+            var name = Vec[u16].filled(0, len: 32768)
+            if dropped_file(drop, 0, edit name, u32(name.len)) > 0 { result = Some(narrow_list(edit name)) }
+        } else if bitmap != 0 {
+            picture = with_images() {
+                var image = 0u64
+                if image_from_bitmap(bitmap, 0, edit image) != 0 { return None }
+                let made = picture_of(image, files.MostAcross)
+                free_image(image)
+                made
+            }
+        }
+        close_clipboard()
+        if result.is_some() { return result }
+        let folder = files.photos_folder()
+        files.make_folder(folder)
+        let file = files.free_name(folder, "{stamp()}", "png")
+        if not bytes.is_empty() {
+            std.fs.write(file, bytes) catch { _ -> return None }
+            return Some(move file)
+        }
+        if picture is Some(edit p) {
+            // Such pictures often say that everything is transparent.
+            for i in 0..<p.pixels.len / 4 { p.pixels[i * 4 + 3] = 255 }
+            if gpu.save(p.pixels, p.width, p.height, file) { return Some(move file) }
+        }
+        None
+    }
+}
+
+// Moves a file to where the user can get it back. Returns whether it did.
+export to_trash(file: str): bool {
+    var from = wide_path(file)
+    // A list of names ends with another 0.
+    from.push(0)
+    trust "the name lives until it is done" {
+        // Delete, but keep it in the bin, and without questions
+        var w = Work(0, 3, 0, ptr.of(edit from[0]), 0, 0x40 | 0x10 | 0x4 | 0x400, 0, 0, 0, 0)
+        do_work(edit w) == 0 and w.stopped == 0
+    }
+}
+
+export show_folder(path: str) { trust "it copies the names" { execute(0, wide("open"), wide_path(path), 0, 0, 1) } }
+
+// ---- Folders
+
+const Pictures: [u8; 16] = [0x30, 0x81, 0xE2, 0x33, 0x1E, 0x4E, 0x76, 0x46, 0x83, 0x5A, 0x98, 0x39, 0x5C, 0x3B, 0xC3, 0xBB]
+const Videos: [u8; 16] = [0x1D, 0x9B, 0x98, 0x18, 0xB5, 0x99, 0x5B, 0x45, 0x84, 0x1C, 0xAB, 0x7C, 0x74, 0xE4, 0xDD, 0xFC]
+const Local: [u8; 16] = [0x85, 0x27, 0xB3, 0xF1, 0xBA, 0x6F, 0xCF, 0x4F, 0x9D, 0x55, 0x7B, 0x8E, 0x7F, 0x15, 0x70, 0x91]
+
+// The folders may be somewhere else than usual, so Windows is asked. With
+// GRADS_HOME, they are all in that one.
+folder_of(id: [u8], name: str): String {
+    if env.get("GRADS_HOME") is Some(home) { return "{home}/{name}" }
+    trust "the text is copied before it is freed" {
+        var path: *u16 = null
+        let good = known_folder(id, 0, 0, edit path) == 0
+        let made: String = if good { narrow(path) } else { "{env.get("USERPROFILE") else "C:"}/{name}" }
+        free_text(path)
+        // One kind of slash in the whole name
+        var same = String.new()
+        for c in made.chars() { same.push(if c == '\\' { '/' } else { c }) }
+        same
+    }
+}
+
+export data_folder(): String = "{folder_of(Local, "AppData")}/Grads"
+export pictures_folder(): String = "{folder_of(Pictures, "Pictures")}/Grads"
+export films_folder(): String = "{folder_of(Videos, "Videos")}/Grads"
+
+export new_folder(path: str) { trust "this only needs the name" { folder_new(path) } }
+
+// The number of seconds since 1970: a name that nothing else has yet
+export stamp(): i64 { trust "without a place to write to, it only returns the time" { seconds_now(0) } }

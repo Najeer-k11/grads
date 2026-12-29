@@ -1,0 +1,126 @@
+// Everything that takes time, on other threads: drawing looks, reading photos,
+// writing files, and asking for a file. The window sends orders and looks for
+// news in each frame; it never waits.
+import core.ptr
+import std.{env, fs, task, thread, time}
+import std.ui.gpu
+import grads.{engine, files, look, system}
+import grads.engine.{Picture, Renderer}
+import grads.look.Look
+
+// ---- The painter draws the picture in the window, and small ones.
+
+export type Order =
+    | Draw(l: Look, width: u32, height: u32, round: f32, seed: f32, number: usize)
+    | Small(l: Look, width: u32, height: u32, unit: f32, number: usize)
+
+export type News =
+    | Drawn(picture: Picture, number: usize, time: f32) // and how many seconds it took
+    | SmallDrawn(picture: Picture, number: usize)
+    | NoPhoto(String)
+    | Broken(String)
+
+export type Painter { export orders: task.Sender[Order], export news: task.Receiver[News], export job: thread.Job[()] }
+
+export start_painter(): Painter {
+    let (orders, list) = task.Channel[Order].bounded(8)
+    let (say, news) = task.Channel[News].bounded(8)
+    let job = thread.run(alone: true) { paint(move list, move say) }
+    Painter(move orders, move news, move job)
+}
+
+paint(move orders: task.Receiver[Order], move say: task.Sender[News]) {
+    var r = engine.open() catch { e -> { say.send(News.Broken(move e)) else { }; return } }
+    var photo = String.new()
+    while orders.recv() is Some(order) {
+        let result = when order {
+            Draw(l, width, height, round, seed, number) -> {
+                if l.photo != photo {
+                    photo = copy l.photo
+                    if not use_photo(edit r, photo) { say.send(News.NoPhoto(copy photo)) else { break } }
+                }
+                let start = gpu.seconds()
+                let made = r.picture(l, width, height, engine.unit_of(width, height), round: round, seed: seed) catch { e -> { say.send(News.Broken(move e)) else { }; break } }
+                News.Drawn(move made, number, f32(gpu.seconds() - start))
+            }
+            Small(l, width, height, unit, number) -> {
+                if not l.photo.is_empty() and l.photo != photo { photo = copy l.photo; use_photo(edit r, photo) }
+                let made = r.picture(l, width, height, unit) catch { e -> { say.send(News.Broken(move e)) else { }; break } }
+                News.SmallDrawn(move made, number)
+            }
+        }
+        say.send(move result) else { break }
+    }
+    r.close()
+}
+
+use_photo(edit r: Renderer, path: str): bool {
+    if path.is_empty() { r.set_photo(None); return true }
+    let photo = files.read_photo(path)
+    let good = photo.is_some()
+    r.set_photo(photo)
+    good
+}
+
+// ---- Exports have a renderer of their own, so the window goes on.
+
+export type Kind = Png | Mp4 | Webm | Av1
+Kind can Eq, Copy, Debug
+
+export type Export {
+    export l: Look, export width: u32, export height: u32, export kind: Kind
+    export seconds: u32, export rate: u32, export file: String
+} can Copy
+
+export type Progress = Part(f32) | Done(String) | Failed(String)
+
+export type Exporter { export news: task.Receiver[Progress], export job: thread.Job[()] }
+
+export start_export(move what: Export): Exporter {
+    let (say, news) = task.Channel[Progress].bounded(4)
+    let job = thread.run(alone: true) {
+        let result = export_now(what, say) catch { e -> { say.send(Progress.Failed(move e)) else { }; return } }
+        say.send(Progress.Done(move result)) else { }
+    }
+    Exporter(move news, move job)
+}
+
+// Returns the name of the file.
+export export_now(what: Export, say: task.Sender[Progress]): String ! String {
+    var r = try engine.open(strong: what.kind != Png)
+    if not what.l.photo.is_empty() { use_photo(edit r, what.l.photo) }
+    let unit = engine.unit_of(what.width, what.height)
+    if what.kind == Png {
+        let p = r.picture(what.l, what.width, what.height, unit) catch { e -> { r.close(); fail move e } }
+        r.close()
+        say.send(Progress.Part(0.6)) else { }
+        if not gpu.save(p.pixels, p.width, p.height, what.file) { fail gpu.problem() }
+        return copy what.file
+    }
+    let format: str = when what.kind {
+        Mp4 -> "-c:v libx264 -preset medium -crf 14 -pix_fmt yuv420p -movflags +faststart"
+        Webm -> "-c:v libvpx-vp9 -crf 20 -b:v 0 -row-mt 1 -deadline good -cpu-used 4 -pix_fmt yuv420p"
+        else -> system.Av1
+    }
+    var film = files.open_film(what.file, format, what.width, what.height, what.rate) else {
+        r.close()
+        fail String.from(system.NoFfmpeg)
+    }
+    let count = what.seconds * what.rate
+    for n in 0..<count {
+        // The frame after the last one would be the first one again.
+        let p = r.picture(what.l, what.width, what.height, unit, round: f32(n) / f32(count), seed: f32(n % 240)) catch { e -> { r.close(); film.end(); fail move e } }
+        if not film.write(p.pixels) { r.close(); film.end(); fail String.from("ffmpeg stopped early. Is there room on the disk?") }
+        if n % 4 == 0 { say.send(Progress.Part(f32(n) / f32(count))) else {
+            // The window was closed, and half a film is of no use.
+            r.close()
+            film.end()
+            fs.remove(what.file) catch { _ -> { } }
+            fail String.from("stopped")
+        }
+        }
+    }
+    r.close()
+    if not film.end() { fail String.from("ffmpeg could not write the film") }
+    copy what.file
+}

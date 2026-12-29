@@ -1,0 +1,76 @@
+// Colors, and the signs, which are drawn by hand.
+import std.ui
+import std.ui.{Rect, Point, Color, Font, rgb}
+
+export const Desk: Color = rgb(0x000000)
+export const Panel: Color = rgb(0x121212)
+export const Raised: Color = rgb(0x1C1C1C)
+export const Field: Color = rgb(0x1A1A1A)
+export const Edge: Color = rgb(0x272727)
+export const Ink: Color = rgb(0xFAFAFA)
+export const Quiet: Color = rgb(0x9A9A9A)
+export const Accent: Color = rgb(0xF97316)
+export const Alarm: Color = rgb(0xF87171)
+
+export type Sign =
+    | Studio | Work | Folder | Fold | Dice | Reset | Play | Pause | Share | Save | Out | Undo | Redo
+    | Chevron | Cross | Minus | Lock | Open | Photo | Bin | Check | More | Larger | Smaller
+Sign can Eq, Copy, Debug
+
+// A sign about 16 units high, around its middle
+export sign(what: Sign, c: Point, color: Color) {
+    let line = (x: f32, y: f32, u: f32, v: f32) => ui.line(Point(c.x + x, c.y + y), Point(c.x + u, c.y + v), color, width: 1.4)
+    let box = (x: f32, y: f32, w: f32, h: f32, round: f32) => ui.outline(Rect(c.x + x, c.y + y, w, h), color, width: 1.4, radius: round)
+    let dot = (x: f32, y: f32, r: f32) => ui.circle(Point(c.x + x, c.y + y), r, color)
+    when what {
+        Studio -> { box(-7, -7, 9.5, 9.5, 4.75); box(-2.5, -2.5, 9.5, 9.5, 4.75) }
+        Work -> { box(-7, -5, 14, 11, 2.5); line(-4.5, -7.5, 4.5, -7.5) }
+        Folder -> { box(-7, -4, 14, 10, 2); line(-6, -6.2, -1, -6.2); line(-1, -6.2, 0.8, -4) }
+        Fold -> { box(-7, -6.5, 14, 13, 2.5); line(-2, -6, -2, 6); line(4, -2.2, 1.6, 0); line(1.6, 0, 4, 2.2) }
+        Dice -> { box(-6.5, -6.5, 13, 13, 3); dot(-2.8, -2.8, 1.2); dot(2.8, 2.8, 1.2); dot(2.8, -2.8, 1.2); dot(-2.8, 2.8, 1.2) }
+        Reset -> { arc(c, 5.8, -0.35, 4.9, color); line(-6.4, -6.4, -6.0, -2.2); line(-6.0, -2.2, -1.9, -2.6) }
+        Play -> { line(-3.5, -5.5, -3.5, 5.5); line(-3.5, -5.5, 5.5, 0); line(-3.5, 5.5, 5.5, 0) }
+        Pause -> { box(-5, -5.5, 3.6, 11, 1.2); box(1.4, -5.5, 3.6, 11, 1.2) }
+        Share -> { box(-6.5, -3, 9.5, 9.5, 2.2); line(-3, -6.2, 5, -6.2); line(6.4, -4.8, 6.4, 3); line(5, -6.2, 6.4, -4.8) }
+        Save -> { line(-4.5, -6.5, 4.5, -6.5); line(-4.5, -6.5, -4.5, 6.5); line(4.5, -6.5, 4.5, 6.5); line(-4.5, 6.5, 0, 2.8); line(4.5, 6.5, 0, 2.8) }
+        Out -> { line(0, -6.5, 0, 2.5); line(-3.5, -1, 0, 2.5); line(3.5, -1, 0, 2.5); line(-6.5, 3, -6.5, 6.5); line(6.5, 3, 6.5, 6.5); line(-6.5, 6.5, 6.5, 6.5) }
+        Undo -> { line(-6, -2, 2.5, -2); line(-6, -2, -2.6, -5.4); line(-6, -2, -2.6, 1.4); line(2.5, -2, 5.6, 1); line(5.6, 1, 2.5, 4.2); line(2.5, 4.2, -1, 4.2) }
+        Redo -> { line(6, -2, -2.5, -2); line(6, -2, 2.6, -5.4); line(6, -2, 2.6, 1.4); line(-2.5, -2, -5.6, 1); line(-5.6, 1, -2.5, 4.2); line(-2.5, 4.2, 1, 4.2) }
+        Chevron -> { line(-3.5, -1.7, 0, 1.8); line(3.5, -1.7, 0, 1.8) }
+        Cross -> { line(-4, -4, 4, 4); line(-4, 4, 4, -4) }
+        Minus -> line(-4, 0, 4, 0)
+        Larger -> box(-4.5, -4.5, 9, 9, 2)
+        Smaller -> { box(-5, -2.5, 7.5, 7.5, 1.8); line(-2, -5, 3.6, -5); line(5, -3.6, 5, 2); line(3.6, -5, 5, -3.6) }
+        Lock -> { box(-5, -1, 10, 7.5, 1.8); line(-3, -1, -3, -3.6); line(3, -1, 3, -3.6); arc(Point(c.x, c.y - 3.6), 3.0, 4.7124, 7.854, color) }
+        Open -> { box(-5, -1, 10, 7.5, 1.8); line(-3, -1, -3, -3.6); arc(Point(c.x, c.y - 3.6), 3.0, 4.7124, 7.6, color) }
+        Photo -> { box(-7, -6, 14, 12, 2.5); dot(-3, -2, 1.4); line(-5, 4, 0, -0.5); line(0, -0.5, 5, 4) }
+        Bin -> { line(-5.5, -4, 5.5, -4); line(-1.8, -6.5, 1.8, -6.5); line(-4, -4, -3.2, 6.5); line(4, -4, 3.2, 6.5); line(-3.2, 6.5, 3.2, 6.5) }
+        Check -> { line(-4, 0.2, -1.2, 3); line(-1.2, 3, 4.4, -3.2) }
+        More -> { dot(-4.6, 0, 1.2); dot(0, 0, 1.2); dot(4.6, 0, 1.2) }
+    }
+}
+
+// Part of a circle, clockwise from the top; both ends are angles.
+export arc(c: Point, r: f32, from: f32, to: f32, color: Color, width: f32 = 1.4) {
+    let steps = 14
+    let place = (a: f32) => Point(c.x + r * a.sin(), c.y - r * a.cos())
+    for n in 0..<steps {
+        let at = (n: i32) => from + (to - from) * f32(n) / f32(steps)
+        ui.line(place(at(n)), place(at(n + 1)), color, width: width)
+    }
+}
+
+export at_middle(text: str, x: f32, y: f32, color: Color, font: Font) { ui.draw_text(text, Point(x, y - ui.measure(text, font).y / 2.0), color, font) }
+export at_right(text: str, right: f32, y: f32, color: Color, font: Font) {
+    let size = ui.measure(text, font)
+    ui.draw_text(text, Point(right - size.x, y - size.y / 2.0), color, font)
+}
+
+// Fills a place with a picture; what doesn't fit is cut off.
+export cover(image: ui.Image, place: Rect, alpha: f32, radius: f32) {
+    let (w, h) = (f32(image.width), f32(image.height))
+    let by = (place.w / w).max(place.h / h)
+    if by <= 0.0 { return }
+    let (across, down) = (place.w / by / w, place.h / by / h)
+    ui.draw_image(image, place, part: Rect((1.0 - across) / 2.0, (1.0 - down) / 2.0, across, down), alpha: alpha, radius: radius)
+}

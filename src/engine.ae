@@ -1,0 +1,322 @@
+// Draws looks with the graphics card, without a window. Each renderer has a
+// connection of its own to the card, so it can be used on any thread; the
+// window never waits for it.
+//
+// A look goes through up to seven stages, see shaders/look.frag. All but the
+// last keep 16 bits for each color, so that smooth gradients stay smooth.
+import core.ptr
+import grads.{letters, look, params, shaders}
+import grads.look.Look
+
+extern "c" from "SDL3" {
+    type Device
+    type Shader
+    type Pipeline
+    type Transfer
+    type Texture
+    type Commands
+    type Copying
+    type Drawing
+    type Fence
+    type Sampler
+
+    type ShaderInfo {
+        size: usize, code: *u8, start: *u8, format: u32, stage: i32
+        samplers: u32, textures: u32, buffers: u32, uniforms: u32, props: u32
+    }
+    type VertexInput { layouts: *u8, layout_count: u32, attributes: *u8, attribute_count: u32 }
+    type Rasterizer {
+        fill: i32, cull: i32, front: i32, bias: f32, bias_limit: f32, bias_slope: f32, has_bias: bool, depth_clip: bool
+    }
+    type Multisample { count: i32, mask: u32, has_mask: bool, alpha_to_coverage: bool }
+    type StencilSide { fail_op: i32, pass_op: i32, depth_op: i32, compare: i32 }
+    type DepthStencil {
+        compare: i32, back: StencilSide, front: StencilSide, compare_mask: u8, write_mask: u8
+        depth_test: bool, depth_write: bool, stencil_test: bool
+    }
+    type Blend {
+        from: i32, to: i32, op: i32, alpha_from: i32, alpha_to: i32, alpha_op: i32
+        mask: u8, enabled: bool, has_mask: bool, unused: [u8; 2]
+    }
+    type TargetFormat { format: i32, blend: Blend }
+    type Targets { formats: *TargetFormat, count: u32, depth_format: i32, has_depth: bool }
+    type PipelineInfo {
+        vertex: *Shader, fragment: *Shader, input: VertexInput, primitive: i32, rasterizer: Rasterizer
+        multisample: Multisample, depth: DepthStencil, targets: Targets, props: u32
+    }
+    type BufferInfo { usage: u32, size: u32, props: u32 }
+    type TextureInfo {
+        kind: i32, format: i32, usage: u32, width: u32, height: u32, layers: u32, levels: u32, samples: i32, props: u32
+    }
+    type TexturePart { texture: *Texture, level: u32, layer: u32, x: u32, y: u32, z: u32, w: u32, h: u32, d: u32 }
+    type SamplerInfo {
+        smaller: i32, larger: i32, levels: i32, across: i32, down: i32, deep: i32
+        bias: f32, anisotropy: f32, compare: i32, min_level: f32, max_level: f32, has_anisotropy: bool, has_compare: bool, props: u32
+    }
+    type TextureSampler { texture: *Texture, sampler: *Sampler }
+    type TextureTransfer { buffer: *Transfer, offset: u32, row: u32, rows: u32 }
+    type Target {
+        texture: *Texture, level: u32, layer: u32, clear: [f32; 4], load: i32, store: i32
+        resolve: *Texture, resolve_level: u32, resolve_layer: u32, cycle: bool, cycle_resolve: bool
+    }
+
+    init(what: u32): bool = "SDL_Init"
+    get_error(): *u8 = "SDL_GetError"
+    create_properties(): u32 = "SDL_CreateProperties"
+    set_property(properties: u32, name: str, value: bool): bool = "SDL_SetBooleanProperty"
+    destroy_properties(properties: u32) = "SDL_DestroyProperties"
+    create_device(properties: u32): *var Device = "SDL_CreateGPUDeviceWithProperties"
+    destroy_device(device: *var Device) = "SDL_DestroyGPUDevice"
+    create_shader(device: *var Device, edit info: ShaderInfo): *var Shader = "SDL_CreateGPUShader"
+    release_shader(device: *var Device, shader: *var Shader) = "SDL_ReleaseGPUShader"
+    create_pipeline(device: *var Device, edit info: PipelineInfo): *var Pipeline = "SDL_CreateGPUGraphicsPipeline"
+    release_pipeline(device: *var Device, pipeline: *var Pipeline) = "SDL_ReleaseGPUGraphicsPipeline"
+    create_transfer(device: *var Device, edit info: BufferInfo): *var Transfer = "SDL_CreateGPUTransferBuffer"
+    release_transfer(device: *var Device, buffer: *var Transfer) = "SDL_ReleaseGPUTransferBuffer"
+    create_texture(device: *var Device, edit info: TextureInfo): *var Texture = "SDL_CreateGPUTexture"
+    release_texture(device: *var Device, texture: *var Texture) = "SDL_ReleaseGPUTexture"
+    create_sampler(device: *var Device, edit info: SamplerInfo): *var Sampler = "SDL_CreateGPUSampler"
+    release_sampler(device: *var Device, sampler: *var Sampler) = "SDL_ReleaseGPUSampler"
+    bind_samplers(pass: *var Drawing, first: u32, samplers: [TextureSampler], count: u32) = "SDL_BindGPUFragmentSamplers"
+    map(device: *var Device, buffer: *var Transfer, cycle: bool): *var u8 = "SDL_MapGPUTransferBuffer"
+    unmap(device: *var Device, buffer: *var Transfer) = "SDL_UnmapGPUTransferBuffer"
+    begin_commands(device: *var Device): *var Commands = "SDL_AcquireGPUCommandBuffer"
+    begin_copy(commands: *var Commands): *var Copying = "SDL_BeginGPUCopyPass"
+    upload_texture(pass: *var Copying, edit from: TextureTransfer, edit to: TexturePart, cycle: bool) = "SDL_UploadToGPUTexture"
+    download(pass: *var Copying, edit from: TexturePart, edit to: TextureTransfer) = "SDL_DownloadFromGPUTexture"
+    end_copy(pass: *var Copying) = "SDL_EndGPUCopyPass"
+    begin_drawing(commands: *var Commands, edit target: Target, count: u32, depth: *u8): *var Drawing = "SDL_BeginGPURenderPass"
+    bind_pipeline(pass: *var Drawing, pipeline: *var Pipeline) = "SDL_BindGPUGraphicsPipeline"
+    set_uniforms(commands: *var Commands, slot: u32, data: [f32], size: u32) = "SDL_PushGPUFragmentUniformData"
+    draw(pass: *var Drawing, vertices: u32, shapes: u32, first_vertex: u32, first_shape: u32) = "SDL_DrawGPUPrimitives"
+    end_drawing(pass: *var Drawing) = "SDL_EndGPURenderPass"
+    submit(commands: *var Commands): bool = "SDL_SubmitGPUCommandBuffer"
+    submit_and_watch(commands: *var Commands): *var Fence = "SDL_SubmitGPUCommandBufferAndAcquireFence"
+    wait_for(device: *var Device, all: bool, edit fence: *var Fence, count: u32): bool = "SDL_WaitForGPUFences"
+    release_fence(device: *var Device, fence: *var Fence) = "SDL_ReleaseGPUFence"
+}
+
+extern "c" {
+    copy_bytes(edit to: [u8], from: *u8, size: usize): *var u8 = "memcpy"
+    copy_pixels(to: *var u8, from: [u8], size: usize): *var u8 = "memcpy"
+}
+
+const Video: u32 = 0x20
+const Shades: i32 = 2       // one byte for each point
+const Rgba8: i32 = 4
+const Rgba16: i32 = 29      // with half floats
+export const Largest: u32 = 16384
+
+problem(): String { trust "the text is copied at once" { ptr.text(get_error()) } }
+
+// The library has to run before a renderer can be made. A window does that too.
+export prepare(): bool { trust "it may be called several times" { init(Video) } }
+
+export type Renderer {
+    device: *var Device
+    rough: *var Pipeline, last: *var Pipeline // for the stages, and for the last one
+    sampler: *var Sampler
+    letters: *var Texture
+    photo: *var Texture, shape: f32           // width by height; 0 without a photo
+    between: [*var Texture; 2], end: *var Texture, back: *var Transfer
+    width: u32, height: u32
+}
+
+// The pixels of a picture: red, green, blue and alpha
+export type Picture { export width: u32, export height: u32, export pixels: Vec[u8] }
+
+make_shader(device: *var Device, code: *u8, size: usize, stage: i32, samplers: u32, uniforms: u32): *var Shader {
+    var start: [u8; 5] = [109, 97, 105, 110, 0] // "main"
+    trust "SDL copies the code and the name" {
+        var info = ShaderInfo(size, code, ptr.of(edit start).cast[u8](), shaders.Format, stage, samplers, 0, 0, uniforms, 0)
+        create_shader(device, edit info)
+    }
+}
+
+make_pipeline(device: *var Device, vertex: *var Shader, fragment: *var Shader, format: i32): *var Pipeline {
+    trust "everything that `info` points to lives until the pipeline exists" {
+        var target = TargetFormat(format, Blend(0, 0, 0, 0, 0, 0, 0, false, false, [0, 0]))
+        let side = StencilSide(0, 0, 0, 0)
+        var info = PipelineInfo(
+            vertex, fragment, VertexInput(null, 0, null, 0), 0,
+            Rasterizer(0, 0, 0, 0.0, 0.0, 0.0, false, false), Multisample(0, 0, false, false),
+            DepthStencil(0, side, side, 0, 0, false, false, false), Targets(ptr.of(edit target), 1, 0, false), 0
+        )
+        create_pipeline(device, edit info)
+    }
+}
+
+// `strong` asks for the faster card of a computer that has two.
+export open(strong: bool = false): Renderer ! String {
+    trust "each result is checked before it is used" {
+        let wanted = create_properties()
+        set_property(wanted, shaders.Wanted, true)
+        set_property(wanted, "SDL.gpu.device.create.d3d12.allowtier1resourcebinding", true)
+        set_property(wanted, "SDL.gpu.device.create.preferlowpower", not strong)
+        let device = create_device(wanted)
+        destroy_properties(wanted)
+        if device.is_null() { fail problem() }
+        var vertex_code = shaders.Vertex
+        var fragment_code = shaders.Fragment
+        let vertex = make_shader(device, ptr.of(edit vertex_code).cast[u8](), vertex_code.len * 4, 0, 0, 0)
+        let fragment = make_shader(device, ptr.of(edit fragment_code).cast[u8](), fragment_code.len * 4, 1, 3, 1)
+        if vertex.is_null() or fragment.is_null() { fail problem() }
+        let rough = make_pipeline(device, vertex, fragment, Rgba16)
+        let last = make_pipeline(device, vertex, fragment, Rgba8)
+        release_shader(device, vertex)
+        release_shader(device, fragment)
+        var info = SamplerInfo(1, 1, 0, 2, 2, 2, 0.0, 0.0, 0, 0.0, 0.0, false, false, 0)
+        let sampler = create_sampler(device, edit info)
+        if rough.is_null() or last.is_null() or sampler.is_null() { fail problem() }
+        var r = Renderer(device, rough, last, sampler, null, null, 0.0, [null, null], null, null, 0, 0)
+        var points = Vec[u8].with_capacity(letters.Points.len * 4)
+        for w in letters.Points { for i in 0u32..<4 { points.push(u8((w >> (i * 8)) & 255)) } }
+        r.letters = r.keep(points, letters.Across, letters.Down, Shades)
+        r.set_photo(None)
+        r
+    }
+}
+
+// Which stages a look needs
+stages(l: Look): Vec[f32] {
+    var list: Vec[f32] = [0.0]
+    if l.choice(params.GlassMode) > 0 or l.values[params.Softness] > 0.0 or l.values[params.Aberration] > 0.0 { list.push(1.0) }
+    if l.on(params.PixelOn) or l.on(params.DitherOn) { list.push(2.0) }
+    if l.on(params.HalftoneOn) { list.push(3.0) }
+    if l.on(params.PlaidOn) { list.push(4.0) }
+    if l.on(params.AsciiOn) { list.push(5.0) }
+    list.push(6.0)
+    list
+}
+
+Renderer has {
+    // Sends a picture to the card.
+    keep(self, pixels: [u8], width: u32, height: u32, format: i32): *var Texture {
+        trust "the list has as many bytes as the picture" {
+            var info = TextureInfo(0, format, 1, width, height, 1, 1, 0, 0)
+            let texture = create_texture(self.device, edit info)
+            var room = BufferInfo(0, u32(pixels.len), 0)
+            let buffer = create_transfer(self.device, edit room)
+            if texture.is_null() or buffer.is_null() { return null }
+            copy_pixels(map(self.device, buffer, false), pixels, pixels.len)
+            unmap(self.device, buffer)
+            let commands = begin_commands(self.device)
+            let copying = begin_copy(commands)
+            var from = TextureTransfer(buffer, 0, 0, 0)
+            var to = TexturePart(texture, 0, 0, 0, 0, 0, width, height, 1)
+            upload_texture(copying, edit from, edit to, false)
+            end_copy(copying)
+            submit(commands)
+            release_transfer(self.device, buffer)
+            texture
+        }
+    }
+
+    // The photo that looks may use from now on
+    export set_photo(edit self, picture: Picture?) {
+        trust "the card keeps it until nothing uses it" { if not self.photo.is_null() { release_texture(self.device, self.photo) } }
+        if picture is Some(p) {
+            self.photo = self.keep(p.pixels, p.width, p.height, Rgba8)
+            self.shape = f32(p.width) / f32(p.height)
+        } else {
+            self.photo = self.keep([0u8, 0, 0, 255], 1, 1, Rgba8)
+            self.shape = 0.0
+        }
+    }
+
+    drop_targets(edit self) {
+        trust "the card keeps them until nothing uses them" {
+            for t in self.between { if not t.is_null() { release_texture(self.device, t) } }
+            if not self.end.is_null() { release_texture(self.device, self.end) }
+            if not self.back.is_null() { release_transfer(self.device, self.back) }
+        }
+        self.between = [null, null]
+        self.end = null
+        self.back = null
+        self.width = 0
+        self.height = 0
+    }
+
+    make_targets(edit self, width: u32, height: u32): bool {
+        if self.width == width and self.height == height { return true }
+        self.drop_targets()
+        trust "each result is checked" {
+            var info = TextureInfo(0, Rgba16, 3, width, height, 1, 1, 0, 0)
+            self.between = [create_texture(self.device, edit info), create_texture(self.device, edit info)]
+            var end_info = TextureInfo(0, Rgba8, 2, width, height, 1, 1, 0, 0)
+            self.end = create_texture(self.device, edit end_info)
+            var room = BufferInfo(1, width * height * 4, 0)
+            self.back = create_transfer(self.device, edit room)
+            if self.between[0].is_null() or self.between[1].is_null() or self.end.is_null() or self.back.is_null() { self.drop_targets(); return false }
+        }
+        self.width = width
+        self.height = height
+        true
+    }
+
+    // Draws a look. `unit` is how many pixels a unit of a setting has, such as
+    // the size of a dot. `round` is where in the animation it is, from 0 to 1.
+    export picture(edit self, l: Look, width: u32, height: u32, unit: f32, round: f32 = 0.0, seed: f32 = 0.0): Picture ! String {
+        if width == 0 or height == 0 or width > Largest or height > Largest { fail String.from("a picture can't have this size") }
+        if not self.make_targets(width, height) { fail problem() }
+        let has_photo = not l.photo.is_empty() and self.shape > 0.0
+        var data = Vec[f32].with_capacity((10 + params.Blocks) * 4)
+        for v in [f32(width), f32(height), unit, 0.0, round, seed, f32(l.stops.len), if has_photo { self.shape } else { 0.0 }] { data.push(v) }
+        for i in 0..<look.MostStops {
+            let s = l.stops[i.min(l.stops.len - 1)]
+            let (x, y, z) = look.lab_of(s)
+            for v in [x, y, z, s.at] { data.push(v) }
+        }
+        for v in l.values { data.push(v) }
+        while data.len < (10 + params.Blocks) * 4 { data.push(0.0) }
+
+        let list = stages(l)
+        trust "all of these belong to this renderer, and the pixels are read after the card has drawn them" {
+            let commands = begin_commands(self.device)
+            if commands.is_null() { fail problem() }
+            for (n, stage) in list.enumerate() {
+                let end = n + 1 == list.len
+                data[3] = stage
+                var target = Target(if end { self.end } else { self.between[n % 2] }, 0, 0, [0.0; 4], 2, 0, null, 0, 0, false, false)
+                let drawing = begin_drawing(commands, edit target, 1, null)
+                bind_pipeline(drawing, if end { self.last } else { self.rough })
+                let from = TextureSampler(if n == 0 { self.photo } else { self.between[(n + 1) % 2] }, self.sampler)
+                bind_samplers(drawing, 0, [from, TextureSampler(self.photo, self.sampler), TextureSampler(self.letters, self.sampler)], 3)
+                set_uniforms(commands, 0, data, u32(data.len * 4))
+                draw(drawing, 3, 1, 0, 0)
+                end_drawing(drawing)
+            }
+            let copying = begin_copy(commands)
+            var from = TexturePart(self.end, 0, 0, 0, 0, 0, width, height, 1)
+            var to = TextureTransfer(self.back, 0, 0, 0)
+            download(copying, edit from, edit to)
+            end_copy(copying)
+            var fence = submit_and_watch(commands)
+            if fence.is_null() { fail problem() }
+            let done = wait_for(self.device, true, edit fence, 1)
+            release_fence(self.device, fence)
+            if not done { fail problem() }
+            let size = usize(width) * usize(height) * 4
+            var pixels = Vec[u8].filled(0, len: size)
+            copy_bytes(edit pixels, map(self.device, self.back, false), size)
+            unmap(self.device, self.back)
+            Picture(width, height, move pixels)
+        }
+    }
+
+    export close(edit self) {
+        self.drop_targets()
+        trust "nothing uses the renderer after this" {
+            release_texture(self.device, self.letters)
+            release_texture(self.device, self.photo)
+            release_sampler(self.device, self.sampler)
+            release_pipeline(self.device, self.rough)
+            release_pipeline(self.device, self.last)
+            destroy_device(self.device)
+        }
+    }
+}
+
+// How many pixels a unit has in a picture of this size. So a look is the same
+// in the window and in a large file.
+export unit_of(width: u32, height: u32): f32 = (f32(width) * f32(height)).sqrt() / 950.0

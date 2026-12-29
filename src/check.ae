@@ -1,0 +1,115 @@
+// `--check`: uses the window with a mouse and keys that only exist here, and
+// looks whether the right things have happened. Its files go to $HOME, or to
+// GRADS_HOME on Windows, so it is best run with another one.
+import std.{fs, time, ui}
+import std.ui.{Input, KeyPress, Point, Key}
+import grads.{app, files, look, params, system}
+import grads.app.App
+
+type Script { inputs: Vec[Input], mouse: Point }
+Script has {
+    wait(edit self, n: i32) { for _ in 0..<n { self.inputs.push(Input(mouse: self.mouse)) } }
+    // Returns the frame after which its effect can be seen.
+    click(edit self, x: f32, y: f32): usize {
+        self.mouse = Point(x, y)
+        self.wait(3)
+        self.inputs.push(Input(mouse: self.mouse, pressed: true, held: true))
+        self.inputs.push(Input(mouse: self.mouse, held: true))
+        self.inputs.push(Input(mouse: self.mouse, released: true))
+        self.wait(40)
+        self.inputs.len
+    }
+    drag(edit self, x: f32, y: f32, to: f32): usize {
+        self.mouse = Point(x, y)
+        self.wait(2)
+        self.inputs.push(Input(mouse: self.mouse, pressed: true, held: true))
+        for i in 1..=20 { self.inputs.push(Input(mouse: Point(x + (to - x) * f32(i) / 20.0, y), held: true)) }
+        self.mouse = Point(to, y)
+        self.inputs.push(Input(mouse: self.mouse, released: true))
+        self.wait(40)
+        self.inputs.len
+    }
+    key(edit self, k: Key, ctrl: bool = false, shift: bool = false): usize {
+        self.inputs.push(Input(mouse: self.mouse, key: Some(KeyPress(k, shift: shift, ctrl: ctrl))))
+        self.wait(20)
+        self.inputs.len
+    }
+    typed(edit self, text: str): usize {
+        self.inputs.push(Input(mouse: self.mouse, typed: String.from(text)))
+        self.wait(3)
+        self.inputs.len
+    }
+}
+
+export run() ! ui.WindowError {
+    files.make_folder(system.pictures_folder())
+    var s = Script(Vec[Input].new(), Point(-1.0, -1.0))
+    s.wait(120)
+    let tile = s.click(317.0, 122.0)
+    let undone = s.key(Letter('z'), ctrl: true)
+    let redone = s.key(Letter('z'), ctrl: true, shift: true)
+    let turned = s.drag(1380.0, 368.0, 1340.0)
+    s.click(1338.0, 334.0)
+    let shape = s.click(1300.0, 456.0)
+    s.click(1338.0, 300.0)
+    s.key(Letter('a'), ctrl: true)
+    s.typed("FF8000")
+    let colored = s.key(Enter)
+    let added = s.click(1330.0, 235.0)
+    let moved = s.drag(1298.0, 265.0, 1270.0)
+    let glass = s.click(317.0, 718.0)
+    let play = s.click(546.0, 33.0)
+    let pause = s.key(Space)
+    let saved = s.click(1022.0, 33.0)
+    let dice = s.click(445.0, 33.0)
+    s.click(80.0, 121.0)
+    s.wait(60)
+    let again = s.click(300.0, 200.0)
+    s.wait(60)
+    // WebM, as shown, 4 seconds, 24 in a second
+    s.click(1104.0, 33.0)
+    s.click(769.0, 404.0)
+    s.click(572.0, 404.0)
+    s.click(572.0, 450.0)
+    s.click(589.0, 496.0)
+    s.click(720.0, 570.0)
+    s.wait(1800)
+    let film = s.inputs.len
+    // Another one, which is still being made when the window closes
+    s.click(720.0, 570.0)
+
+    let count = s.inputs.len
+    var a = App.new(app.first_look())
+    var (n, bad) = (0usize, 0usize)
+    var kept = app.first_look()
+    var number: f32 = 0.0
+    let start = app.first_look()
+    let made = try ui.picture(1440, 900, s.inputs) {
+        n += 1
+        a.frame()
+        time.sleep(6.ms)
+        var seen: (str, bool)? = None
+        if n == tile { seen = Some(("a click on a gradient takes it", a.want != start)); kept = copy a.want }
+        if n == undone { seen = Some(("Ctrl+Z takes it back", a.want == start)) }
+        if n == redone { seen = Some(("Ctrl+Shift+Z brings it again", a.want == kept)); number = a.want.values[params.Warp] }
+        if n == turned { seen = Some(("a slider can be dragged", a.want != kept)) }
+        if n == shape { seen = Some(("a list changes the shape to Mesh", a.want.choice(params.Shape) == 3)) }
+        if n == colored { seen = Some(("a color can be typed", look.hex_of(a.want.stops[0].r, a.want.stops[0].g, a.want.stops[0].b) == 0xFF8000)); number = f32(a.want.stops.len) }
+        if n == added { seen = Some(("a click on the bar adds a color", f32(a.want.stops.len) == number + 1.0)); kept = copy a.want }
+        if n == moved { seen = Some(("a color can be dragged", a.want.stops != kept.stops)) }
+        if n == glass { seen = Some(("another glass can be chosen", a.want.choice(params.GlassMode) != 1)) }
+        if n == play { seen = Some(("Animate starts", a.playing)) }
+        if n == pause { seen = Some(("Space stops it", not a.playing)) }
+        if n == saved { seen = Some(("Save writes a file", files.saved_looks().len == 1)); kept = copy a.want }
+        if n == dice { seen = Some(("the dice make another look", a.want != kept)) }
+        if n == again { seen = Some(("a saved look opens as it was", a.want.text() == kept.text())) }
+        if n == film { seen = Some(("a film is exported", files.names_in(system.films_folder()).any(f => f.ends_with(".webm")))) }
+        if seen is Some(x) { print("{if x.1 { "ok  " } else { "BAD " }} {x.0}"); if not x.1 { bad += 1 } }
+        if n == count { a.quit() }
+    }
+    try made.save("{system.pictures_folder()}/check.png")
+    let one = files.names_in(system.films_folder()).len == 1
+    print("{if one { "ok  " } else { "BAD " }} closing during an export leaves no half film")
+    if not one { bad += 1 }
+    print(if bad == 0 { "all of it works" } else { "{bad} did not work" })
+}

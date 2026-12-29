@@ -1,0 +1,124 @@
+# Builds Grads for Linux and Windows, and lets it click through itself on both.
+# There are no graphics cards here, so the processor draws.
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The version of AETHER that Grads is built with
+  AETHER_VERSION: fa8f21270f95d69a206e0c8e45030c530cc57235
+  ZIG: zig-x86_64-linux-0.17.1
+  ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04 # has SDL 3.4
+    timeout-minutes: 30
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Get what it needs
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git clang libc6-dev libsdl3-dev libfreetype-dev libharfbuzz-dev \
+            libfontconfig-dev libfribidi-dev libwayland-dev fonts-noto-core ffmpeg mesa-vulkan-drivers xvfb openbox xdotool imagemagick
+      - uses: actions/checkout@v7
+        with:
+          path: grads
+      - uses: actions/checkout@v7
+        with:
+          repository: Najeer-k11/aether-lang
+          ref: ${{ env.AETHER_VERSION }}
+          path: langE
+      - name: Build
+        run: |
+          clang -std=gnu2x -O1 -fwrapv -fno-strict-aliasing -w -o aetherc langE/bootstrap/aetherc.c -lm
+          AETHER_LIBRARY=$PWD/langE/compiler/std ./aetherc build grads -o grads/grads-linux
+      - name: Click through it
+        working-directory: grads
+        run: |
+          mkdir -p "$RUNNER_TEMP/home" shots
+          export HOME="$RUNNER_TEMP/home" SDL_VIDEODRIVER=offscreen
+          ./grads-linux --check | tee check.txt
+          grep -qx "all of it works" check.txt
+          ./grads-linux --render docs/sunset.look shots/linux.png 960 540
+      - name: Use its title, on a desktop where windows have one
+        working-directory: grads
+        run: sh tools/title.sh ./grads-linux shots/linux-window.png
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots-linux
+          path: grads/shots
+
+  windows-exe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: grads
+      - uses: actions/checkout@v7
+        with:
+          repository: Najeer-k11/aether-lang
+          ref: ${{ env.AETHER_VERSION }}
+          path: langE
+      - uses: actions/cache@v5
+        with:
+          path: ~/.cache/aether/windows
+          key: windows-${{ hashFiles('langE/tools/windows.sh') }}-${{ env.ZIG }}
+      - name: Get zig
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/zig.tar.xz" "https://ziglang.org/download/0.17.1/$ZIG.tar.xz"
+          echo "$ZIG_SHA256  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c
+          tar xf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$ZIG" >> "$GITHUB_PATH"
+          command -v ninja || { sudo apt-get update && sudo apt-get install -y ninja-build; }
+      - run: grads/build-windows.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: grads-windows
+          path: grads/dist/grads.exe
+          if-no-files-found: error
+
+  windows:
+    needs: windows-exe
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: grads-windows
+          path: dist
+      - name: Get ffmpeg
+        run: choco install ffmpeg -y --no-progress
+      - name: Click through it
+        run: |
+          $env:GRADS_HOME = "$env:RUNNER_TEMP/home"
+          mkdir shots | Out-Null
+          $p = Start-Process dist/grads.exe --check -PassThru -RedirectStandardOutput check.txt -RedirectStandardError errors.txt
+          $null = $p.Handle
+          if (!$p.WaitForExit(900000)) { $p.Kill(); "it hangs" }
+          Get-Content check.txt, errors.txt
+          if ((Get-Content check.txt)[-1] -ne "all of it works") { exit 1 }
+          Start-Process dist/grads.exe "--render docs/sunset.look shots/windows.png 960 540" -Wait
+          if (!(Test-Path shots/windows.png)) { exit 1 }
+      - name: Show its window
+        run: ./tools/window.ps1 dist/grads.exe docs/sunset.look shots/windows-window.png
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots-windows
+          path: shots

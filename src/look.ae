@@ -1,0 +1,221 @@
+// A look: all settings and the colors of a picture. It can be mixed with
+// another one, which is how the window gets from one to the next, and written
+// as text, which is how looks are saved and shared.
+import grads.params
+import grads.params.{Param, Kind}
+
+export type Stop { export r: f32, export g: f32, export b: f32, export at: f32 } can Copy, Eq, Debug
+
+export type Look { export values: Vec[f32], export stops: Vec[Stop], export photo: String } can Copy, Eq
+
+export const MostStops: usize = 8
+
+export stop(hex: u32, at: f32): Stop {
+    let (r, g, b) = parts(hex)
+    Stop(r, g, b, at)
+}
+
+export parts(hex: u32): (f32, f32, f32) = (f32((hex >> 16) & 255) / 255.0, f32((hex >> 8) & 255) / 255.0, f32(hex & 255) / 255.0)
+
+export hex_of(r: f32, g: f32, b: f32): u32 {
+    let byte = (v: f32) => u32((v.max(0.0).min(1.0) * 255.0).round())
+    (byte(r) << 16) | (byte(g) << 8) | byte(b)
+}
+
+const Digits: str = "0123456789abcdef"
+
+export hex_text(hex: u32): String {
+    var text = String.new()
+    for i in 0u32..<6 {
+        let n = usize((hex >> ((5 - i) * 4)) & 15)
+        text.push_str(Digits[n..<n + 1])
+    }
+    text
+}
+
+export parse_hex(text: str): u32? {
+    let low = text.trim().to_lowercase()
+    let digits = low.strip_prefix("#") else low.as_str()
+    var (sum, count) = (0u32, 0)
+    for c in digits.chars() {
+        let Some(n) = c.to_digit(16) else { return None }
+        count += 1
+        if count > 6 { return None }
+        sum = sum * 16 + n
+        // #abc is short for #aabbcc.
+        if digits.len == 3 { sum = sum * 16 + n; }
+    }
+    if digits.len == 3 or count == 6 { Some(sum) } else { None }
+}
+
+// ---- Colors that are mixed as the eye sees them (OKLab)
+
+to_linear(v: f32): f32 = if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).pow(2.4) }
+to_srgb(v: f32): f32 {
+    let v = v.max(0.0).min(1.0)
+    if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.pow(1.0 / 2.4) - 0.055 }
+}
+root(v: f32): f32 = v.max(0.0).pow(1.0 / 3.0)
+
+export lab_of(s: Stop): (f32, f32, f32) {
+    let (r, g, b) = (to_linear(s.r), to_linear(s.g), to_linear(s.b))
+    let l = root(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+    let m = root(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+    let s = root(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+    (0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s)
+}
+
+rgb_of(lab: (f32, f32, f32), at: f32): Stop {
+    let cube = (v: f32) => v * v * v
+    let l = cube(lab.0 + 0.3963377774 * lab.1 + 0.2158037573 * lab.2)
+    let m = cube(lab.0 - 0.1055613458 * lab.1 - 0.0638541728 * lab.2)
+    let s = cube(lab.0 - 0.0894841775 * lab.1 - 1.2914855480 * lab.2)
+    Stop(to_srgb(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+        to_srgb(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+        to_srgb(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s), at)
+}
+
+export mix_colors(a: Stop, b: Stop, by: f32, at: f32): Stop {
+    let (x, y) = (lab_of(a), lab_of(b))
+    rgb_of((x.0 + (y.0 - x.0) * by, x.1 + (y.1 - x.1) * by, x.2 + (y.2 - x.2) * by), at)
+}
+
+// ---- Looks
+
+export plain(): Look {
+    var values = Vec[f32].new()
+    for p in params.Params { values.push(p.start) }
+    Look(move values, [stop(0x0A0A0A, 0.0), stop(0x262626, 0.25), stop(0x525252, 0.5), stop(0xA3A3A3, 0.75), stop(0xFAFAFA, 1.0)], String.new())
+}
+
+// Settings that have nothing between two values, or for which that would look wrong
+export jumps(n: usize): bool {
+    let kind = params.Params[n].kind
+    kind == Switch or kind == Choice or n == params.Seed or n == params.BlobsSeed or n == params.PatternColumns or
+        n == params.PatternRows or n == params.BlobsCount or n == params.DitherLevels
+}
+
+Look has {
+    export on(self, n: usize): bool = self.values[n] > 0.5
+    export choice(self, n: usize): usize = usize(self.values[n].max(0.0).round())
+
+    export set(edit self, n: usize, v: f32) {
+        let p = params.Params[n]
+        var v = v.max(p.low).min(p.high)
+        if p.digits == 0 { v = v.round() }
+        self.values[n] = v
+    }
+
+    // Whether a setting can be seen, because of what others are
+    export shows(self, n: usize): bool {
+        for (other, bits) in params.Params[n].rules {
+            if bits != 0 and (bits >> u32(self.choice(other))) & 1 == 0 { return false }
+        }
+        true
+    }
+
+    // The color at a place between 0 and 1. The colors are in order.
+    export color_at(self, at: f32): Stop {
+        var before = self.stops[0]
+        for s in self.stops {
+            if s.at >= at {
+                let room = s.at - before.at
+                if room <= 0.0001 { return Stop(s.r, s.g, s.b, at) }
+                return mix_colors(before, s, (at - before.at) / room, at)
+            }
+            before = s
+        }
+        Stop(before.r, before.g, before.b, at)
+    }
+
+    export sort(edit self) { self.stops.sort_by((a, b) => if a.at < b.at { Less } else if a.at > b.at { Greater } else { Equal }) }
+
+    // Takes over the settings of one section, and the colors if it is the gradient.
+    export take_section(edit self, from: Look, n: usize) {
+        let s = params.Sections[n]
+        for i in s.first..<s.end { self.values[i] = from.values[i] }
+        if n == params.GradientSection { self.stops = copy from.stops }
+    }
+    export same_section(self, other: Look, n: usize): bool {
+        let s = params.Sections[n]
+        for i in s.first..<s.end { if (self.values[i] - other.values[i]).abs() > 0.004 { return false } }
+        n != params.GradientSection or self.stops == other.stops
+    }
+
+    // Goes a part of the way to another look; `by` is 1 for all of it.
+    // Returns whether something is left.
+    export approach(edit self, to: Look, by: f32): bool {
+        var left = false
+        for n in 0..<params.Count {
+            let (a, b) = (self.values[n], to.values[n])
+            if a == b { continue }
+            let p = params.Params[n]
+            if by >= 1.0 or jumps(n) { self.values[n] = b; continue }
+            if p.kind == Ink {
+                let ((r, g, c), (x, y, z)) = (parts(u32(a)), parts(u32(b)))
+                let new = hex_of(r + (x - r) * by, g + (y - g) * by, c + (z - c) * by)
+                self.values[n] = if new == u32(a) { b } else { f32(new) }
+            } else {
+                let new = a + (b - a) * by
+                self.values[n] = if (b - new).abs() < (p.high - p.low) * 0.0004 { b } else { new }
+            }
+            if self.values[n] != b { left = true }
+        }
+        if self.photo != to.photo { self.photo = copy to.photo }
+        if self.stops.len != to.stops.len {
+            // The same picture as before, but with as many colors as the new one
+            var same = Vec[Stop].new()
+            for s in to.stops { same.push(self.color_at(s.at)) }
+            self.stops = move same
+        }
+        for i in 0..<to.stops.len {
+            let (a, b) = (self.stops[i], to.stops[i])
+            if a == b { continue }
+            let step = (x: f32, y: f32) => x + (y - x) * by
+            let new = Stop(step(a.r, b.r), step(a.g, b.g), step(a.b, b.b), step(a.at, b.at))
+            let far = (new.r - b.r).abs() + (new.g - b.g).abs() + (new.b - b.b).abs() + (new.at - b.at).abs()
+            self.stops[i] = if far < 0.004 { b } else { new }
+            if far >= 0.004 { left = true }
+        }
+        left
+    }
+
+    // ---- As text: only what differs from a plain look
+
+    export text(self): String {
+        let old = plain()
+        var made = String.from("grads look 1\n")
+        for s in self.stops { made.push_str("color #{hex_text(hex_of(s.r, s.g, s.b))} {s.at:.3}\n") }
+        for n in 0..<params.Count {
+            if self.values[n] == old.values[n] { continue }
+            if params.Params[n].kind == Ink { made.push_str("{params.Keys[n]} #{hex_text(u32(self.values[n]))}\n") } else { made.push_str("{params.Keys[n]} {self.values[n]:.3}\n") }
+        }
+        if not self.photo.is_empty() { made.push_str("photo {self.photo}\n") }
+        made
+    }
+}
+
+// Reads such a text. What it doesn't know is left out, so newer files still work.
+export read(text: str): Look? {
+    if not text.trim_start().starts_with("grads look") { return None }
+    var made = plain()
+    var stops = Vec[Stop].new()
+    for line in text.lines() {
+        let Some((key, value)) = line.trim().split_once(" ") else { continue }
+        if key == "photo" { made.photo = String.from(value); continue }
+        if key == "color" {
+            let Some((hex, at)) = value.split_once(" ") else { continue }
+            let place = parse[f32](at) else 0.0
+            if parse_hex(hex) is Some(h) and stops.len < MostStops { stops.push(stop(h, place.max(0.0).min(1.0))) }
+            continue
+        }
+        for (n, p) in params.Params.enumerate() {
+            if params.Keys[n] != key { continue }
+            if p.kind == Ink { if parse_hex(value) is Some(h) { made.values[n] = f32(h) } } else { made.set(n, parse[f32](value) else p.start) }
+        }
+    }
+    if stops.len >= 2 { made.stops = move stops; made.sort() }
+    Some(move made)
+}

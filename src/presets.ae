@@ -1,0 +1,157 @@
+// The looks to start from. Each one only changes one section.
+import grads.{look, params}
+import grads.look.Look
+
+export type Preset { export section: usize, export look: Look } can Copy
+
+// What a tile shows below its effect, so that the effect can be seen
+export type Tile { export preset: Preset, export shown: Look, export unit: f32 }
+
+type Colors { shape: f32, angle: f32, warp: f32, scale: f32, detail: f32, contrast: f32, flow: f32, seed: f32, colors: [u32; 5] }
+
+const Gradients: [Colors; 16] = [
+    Colors(0.0, 220.0, 0.3, 1.3, 1.0, 1.1, 0.0, 7.0, [0x0A0A0A, 0x262626, 0x525252, 0xA3A3A3, 0xFAFAFA]),
+    Colors(1.0, 0.0, 0.25, 1.0, 1.0, 1.1, 0.0, 12.0, [0x240012, 0x6E0B3A, 0xE0245E, 0xFF7A9C, 0xFFE3EA]),
+    Colors(0.0, 60.0, 0.9, 1.0, 1.0, 1.3, 0.2, 21.0, [0xF0ABFC, 0x7C3AED, 0x1E1B4B, 0x0891B2, 0xCFFAFE]),
+    Colors(0.0, 100.0, 1.1, 1.2, 1.0, 1.2, 0.3, 34.0, [0xEDE9FE, 0xEA580C, 0xDC2626, 0xDB2777, 0xBAE6FD]),
+    Colors(0.0, 95.0, 0.8, 1.4, 2.0, 1.3, 0.0, 5.0, [0xFACC15, 0xF97316, 0xDB2777, 0x3B0764, 0x0F0A1F]),
+    Colors(0.0, 70.0, 0.8, 0.9, 1.0, 1.2, 0.3, 48.0, [0xFDBA74, 0x65A30D, 0x059669, 0x1E3A8A, 0x0B1026]),
+    Colors(0.0, 160.0, 0.35, 0.9, 1.0, 1.1, 0.0, 9.0, [0xE4D4F4, 0xA78BFA, 0x6D5BD0, 0x312E81, 0x0C0A1D]),
+    Colors(0.0, 165.0, 0.4, 0.8, 1.0, 1.0, 0.0, 15.0, [0x042F2E, 0x0F766E, 0x2FA89A, 0x7FD8C4, 0xE6FFF4]),
+    Colors(1.0, 0.0, 0.3, 1.1, 1.0, 1.0, 0.0, 27.0, [0xFDE047, 0xFB923C, 0xEA580C, 0xB91C1C, 0x450A0A]),
+    Colors(0.0, 95.0, 0.7, 1.0, 1.0, 1.2, 0.2, 61.0, [0xF1F5F9, 0x7DD3FC, 0x0EA5E9, 0x0C4A6E, 0x111827]),
+    Colors(0.0, 80.0, 0.9, 1.1, 1.0, 1.3, 0.1, 70.0, [0xFEF9E7, 0xFCD34D, 0xD97706, 0x78350F, 0x0C0A09]),
+    Colors(3.0, 0.0, 0.5, 1.0, 1.0, 1.3, 0.0, 33.0, [0x05060F, 0x1E2A78, 0xE9D5FF, 0x6366F1, 0x0B1030]),
+    Colors(3.0, 0.0, 0.6, 1.0, 1.0, 1.0, 0.2, 18.0, [0xFFE4E6, 0xFDA4AF, 0xC4B5FD, 0x93C5FD, 0xFEF3C7]),
+    Colors(4.0, 0.0, 0.7, 1.0, 2.0, 1.4, 0.2, 44.0, [0x020617, 0x172554, 0x1D4ED8, 0x38BDF8, 0xF0F9FF]),
+    Colors(2.0, 0.0, 0.5, 1.0, 1.0, 1.0, 0.0, 52.0, [0x0F172A, 0x7E22CE, 0xF43F5E, 0xFDBA74, 0xFFFBEB]),
+    Colors(5.0, 0.0, 0.4, 1.0, 1.0, 1.1, 0.0, 80.0, [0xFFF1D6, 0xF59E0B, 0xE11D48, 0x4C0519, 0x0A0205])
+]
+
+gradient(n: usize): Look {
+    let g = Gradients[n]
+    var l = look.plain()
+    for (at, v) in [(params.Shape, g.shape), (params.Angle, g.angle), (params.Warp, g.warp), (params.Scale, g.scale), (params.Detail, g.detail), (params.Contrast, g.contrast), (params.Flow, g.flow), (params.Seed, g.seed)] { l.set(at, v) }
+    l.stops.clear()
+    for (i, c) in g.colors.enumerate() { l.stops.push(look.stop(c, f32(i) / 4.0)) }
+    l
+}
+
+// A look like a plain one with these settings
+with(changes: [(usize, f32)]): Look {
+    var l = look.plain()
+    for (n, v) in changes { l.set(n, v) }
+    l
+}
+
+export all(): Vec[Tile] {
+    var list = Vec[Tile].new()
+    for n in 0..<Gradients.len {
+        var shown = gradient(n)
+        shown.set(params.GrainOn, 0.0)
+        list.push(Tile(Preset(params.GradientSection, gradient(n)), move shown, 0.12))
+    }
+    // The section, the gradient below it, how large a unit is, and the settings
+    let add = (edit list: Vec[Tile], section: usize, below: usize, unit: f32, changes: [(usize, f32)]) => {
+        let l = with(changes)
+        var shown = gradient(below)
+        shown.set(params.GrainOn, 0.0)
+        shown.take_section(l, section)
+        // What a lens does can only be seen where there are edges.
+        if section == params.OpticsSection { shown.take_section(with([(params.WavesOn, 1), (params.WavesOften, 0.18), (params.WavesSharp, 1), (params.WavesFade, 0)]), params.WavesSection) }
+        list.push(Tile(Preset(section, move l), move shown, unit))
+    }
+    let on = params.PatternOn
+    let pats = params.PatternSection
+    add(edit list, pats, 3, 0.5, [(on, 1), (params.PatternLayout, 1), (params.PatternColumns, 4), (params.PatternRows, 4), (params.PatternCorner, 50), (params.PatternGap, 6)])
+    add(edit list, pats, 3, 0.5, [(on, 1), (params.PatternLayout, 0), (params.PatternColumns, 4), (params.PatternRows, 4), (params.PatternCorner, 16), (params.PatternGap, 8)])
+    add(edit list, pats, 3, 0.5, [(on, 1), (params.PatternLayout, 2), (params.PatternColumns, 5), (params.PatternRows, 5), (params.PatternCorner, 12), (params.PatternGap, 6)])
+    add(edit list, pats, 3, 0.5, [(on, 1), (params.PatternStyle, 1), (params.PatternGeometric, 0), (params.PatternScale, 8), (params.PatternSpacing, 30)])
+    add(edit list, pats, 3, 0.5, [(on, 1), (params.PatternStyle, 1), (params.PatternGeometric, 3), (params.PatternScale, 11), (params.PatternSpacing, 36), (params.PatternTurn, 0)])
+    add(edit list, pats, 3, 0.5, [(on, 1), (params.PatternStyle, 1), (params.PatternFamily, 1), (params.PatternOrganic, 1), (params.PatternScale, 14), (params.PatternSpacing, 34)])
+    add(edit list, pats, 3, 0.5, [(on, 1), (params.PatternStyle, 1), (params.PatternFamily, 2), (params.PatternMemphis, 0), (params.PatternScale, 13), (params.PatternSpacing, 48)])
+    add(edit list, pats, 3, 0.5, [(on, 1), (params.PatternStyle, 1), (params.PatternFamily, 2), (params.PatternMemphis, 2), (params.PatternScale, 6), (params.PatternSpacing, 58)])
+
+    let mode = params.LightMode
+    let lamps = params.LightSection
+    add(edit list, lamps, 6, 0.12, [(mode, 1)])
+    add(edit list, lamps, 2, 0.12, [(mode, 1), (params.LightRadius, 0.85), (params.LightX, 0.15), (params.LightY, 0.1), (params.LightAmount, 0.8)])
+    add(edit list, lamps, 6, 0.12, [(mode, 2), (params.LightX, 0.5), (params.LightY, 0.0), (params.LightAmount, 0.85)])
+    add(edit list, lamps, 9, 0.12, [(mode, 2), (params.LightX, 0.0), (params.LightY, 0.0), (params.LightDensity, 0.9), (params.LightAmount, 0.9)])
+    add(edit list, lamps, 6, 0.12, [(mode, 3), (params.LightAmount, 0.8)])
+    add(edit list, lamps, 9, 0.12, [(mode, 4), (params.LightAmount, 0.8)])
+
+    let glass = params.GlassMode
+    let panes = params.GlassSection
+    add(edit list, panes, 0, 0.12, [(glass, 1), (params.GlassStrips, 18)])
+    add(edit list, panes, 0, 0.12, [(glass, 1), (params.GlassStrips, 7), (params.GlassAmount, 0.8), (params.GlassShine, 0.3)])
+    add(edit list, panes, 0, 0.12, [(glass, 2), (params.GlassCells, 9)])
+    add(edit list, panes, 0, 0.12, [(glass, 3), (params.GlassAmount, 0.5), (params.GlassRings, 9), (params.GlassShadow, 0.35), (params.GlassShine, 0.2)])
+    add(edit list, panes, 0, 0.12, [(glass, 4), (params.GlassAmount, 0.5), (params.GlassScale, 12)])
+    add(edit list, panes, 0, 0.12, [(glass, 4), (params.GlassAmount, 0.9), (params.GlassScale, 36), (params.GlassBumps, 0.9)])
+
+    let lens = params.OpticsSection
+    add(edit list, lens, 2, 0.12, [(params.Softness, 0.45)])
+    add(edit list, lens, 2, 0.12, [(params.Aberration, 0.8)])
+    add(edit list, lens, 2, 0.12, [(params.Softness, 0.8)])
+    add(edit list, lens, 2, 0.12, [(params.Softness, 0.35), (params.Aberration, 1.0)])
+
+    let blobs = params.BlobsOn
+    let fields = params.BlobsSection
+    add(edit list, fields, 11, 0.12, [(blobs, 1)])
+    add(edit list, fields, 12, 0.12, [(blobs, 1), (params.BlobsCount, 6), (params.BlobsSize, 0.22), (params.BlobsSpread, 0.7), (params.BlobsSoft, 0.15), (params.BlobsSeed, 14), (params.BlobsDrift, 0.5)])
+    add(edit list, fields, 8, 0.12, [(blobs, 1), (params.BlobsShape, 3), (params.BlobsCount, 4), (params.BlobsSize, 0.3), (params.BlobsSoft, 0.3), (params.BlobsSeed, 5), (params.BlobsDrift, 0.4)])
+    add(edit list, fields, 2, 0.12, [(blobs, 1), (params.BlobsShape, 2), (params.BlobsCount, 5), (params.BlobsSize, 0.3), (params.BlobsSoft, 0.2), (params.BlobsSeed, 41)])
+    add(edit list, fields, 11, 0.12, [(blobs, 1), (params.BlobsLayout, 1), (params.BlobsDensity, 0.6), (params.BlobsSize, 0.4), (params.BlobsSoft, 0.2), (params.BlobsDrift, 0.6)])
+    add(edit list, fields, 9, 0.12, [(blobs, 1), (params.BlobsLayout, 1), (params.BlobsDensity, 0.3), (params.BlobsSize, 0.7), (params.BlobsSoft, 0.8), (params.BlobsShape, 1)])
+
+    let waves = params.WavesOn
+    let rings = params.WavesSection
+    add(edit list, rings, 13, 0.12, [(waves, 1)])
+    add(edit list, rings, 8, 0.12, [(waves, 1), (params.WavesOften, 0.15), (params.WavesSharp, 0.2), (params.WavesFade, 0.1)])
+    add(edit list, rings, 2, 0.12, [(waves, 1), (params.WavesOften, 0.35), (params.WavesX, 0.0), (params.WavesY, 1.0), (params.WavesSharp, 0.9), (params.WavesFade, 0.2)])
+    add(edit list, rings, 3, 0.12, [(params.WavesPush, 0.8), (params.WavesOften, 0.25), (params.WavesSharp, 0.4)])
+
+    let pixel = params.PixelOn
+    for (size, below) in [(64.0f32, 4usize), (110.0, 5), (30.0, 3), (200.0, 14)] { add(edit list, params.PixelateSection, below, 0.12, [(pixel, 1), (params.PixelSize, size)]) }
+
+    let dither = params.DitherOn
+    let dots = params.DitherSection
+    add(edit list, dots, 0, 0.3, [(dither, 1)])
+    add(edit list, dots, 5, 0.3, [(dither, 1), (params.DitherLevels, 2), (params.DitherScale, 5)])
+    add(edit list, dots, 3, 0.3, [(dither, 1), (params.DitherKind, 1), (params.DitherLevels, 3)])
+    add(edit list, dots, 13, 0.3, [(dither, 1), (params.DitherKind, 2), (params.DitherLevels, 2), (params.DitherScale, 3)])
+
+    let half = params.HalftoneOn
+    let prints = params.HalftoneSection
+    add(edit list, prints, 3, 0.25, [(half, 1), (params.HalftonePaper, 1)])
+    add(edit list, prints, 0, 0.25, [(half, 1), (params.HalftonePaper, 0), (params.HalftoneCell, 34), (params.HalftoneStagger, 1)])
+    add(edit list, prints, 2, 0.25, [(half, 1), (params.HalftoneStyle, 1), (params.HalftoneCell, 60), (params.HalftonePaper, 0)])
+    add(edit list, prints, 12, 0.25, [(half, 1), (params.HalftoneStyle, 3), (params.HalftoneCell, 60), (params.HalftonePaper, 0.9), (params.HalftoneEmboss, 0.8)])
+    add(edit list, prints, 9, 0.25, [(half, 1), (params.HalftoneStyle, 4), (params.HalftoneCell, 56), (params.HalftonePaper, 0)])
+    add(edit list, prints, 8, 0.25, [(half, 1), (params.HalftoneStyle, 5), (params.HalftoneCell, 48), (params.HalftonePaper, 0)])
+
+    let plaid = params.PlaidOn
+    let cloth = params.PlaidSection
+    add(edit list, cloth, 3, 0.25, [(plaid, 1)])
+    add(edit list, cloth, 7, 0.25, [(plaid, 1), (params.PlaidAngle, 45), (params.PlaidBand, 0.6), (params.PlaidAcross, 0.9), (params.PlaidDown, 0.9)])
+    add(edit list, cloth, 2, 0.25, [(plaid, 1), (params.PlaidPaper, 0), (params.PlaidBlend, 2), (params.PlaidColumn, 80), (params.PlaidRow, 80), (params.PlaidBand, 0.5)])
+    add(edit list, cloth, 12, 0.25, [(plaid, 1), (params.PlaidPaper, 0.4), (params.PlaidColumn, 30), (params.PlaidRow, 90), (params.PlaidAcross, 1), (params.PlaidDown, 0.8)])
+
+    let ascii = params.AsciiOn
+    let signs = params.AsciiSection
+    add(edit list, signs, 0, 0.6, [(ascii, 1), (params.AsciiBehind, 0)])
+    add(edit list, signs, 5, 0.6, [(ascii, 1), (params.AsciiBehind, 0.15), (params.AsciiLight, 1.5), (params.AsciiScatter, 0.3)])
+    add(edit list, signs, 13, 0.6, [(ascii, 1), (params.AsciiStyle, 1), (params.AsciiHigh, 1), (params.AsciiBehind, 0)])
+    add(edit list, signs, 2, 0.6, [(ascii, 1), (params.AsciiStyle, 3), (params.AsciiHigh, 1), (params.AsciiBehind, 0.1), (params.AsciiSize, 18)])
+    add(edit list, signs, 8, 0.6, [(ascii, 1), (params.AsciiStyle, 4), (params.AsciiHigh, 1), (params.AsciiBehind, 0.1), (params.AsciiSize, 18)])
+    add(edit list, signs, 9, 0.6, [(ascii, 1), (params.AsciiStyle, 5), (params.AsciiHigh, 1), (params.AsciiBehind, 0.1), (params.AsciiSize, 16)])
+
+    let dust = params.GrainSection
+    let grain = params.GrainOn
+    add(edit list, dust, 0, 1.0, [(grain, 1)])
+    add(edit list, dust, 3, 1.0, [(grain, 1), (params.GrainAmount, 0.22)])
+    add(edit list, dust, 2, 1.0, [(grain, 1), (params.GrainAmount, 0.2), (params.GrainBlend, 1), (params.GrainSize, 2)])
+    add(edit list, dust, 8, 1.0, [(grain, 1), (params.GrainAmount, 0.3), (params.GrainBlend, 2), (params.GrainSize, 3)])
+    list
+}
