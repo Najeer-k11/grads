@@ -225,12 +225,19 @@ def write_params():
 
 
 def words_of(name, data):
+    """A function that gives all of it. A C compiler can need minutes for one
+    long list, so there are many short ones, each in a function of its own."""
     data += b"\0" * (-len(data) % 4)
-    words = struct.unpack(f"<{len(data) // 4}I", data)
-    out = f"\nexport const {name}: [u32; {len(words)}] = [\n"
-    for i in range(0, len(words), 12):
-        out += "    " + ", ".join(map(str, words[i:i + 12])) + ("\n" if i + 12 >= len(words) else ",\n")
-    return out + "]\n"
+    words, short = struct.unpack(f"<{len(data) // 4}I", data), 768
+    parts = [words[i:i + short] for i in range(0, len(words), short)]
+    out = f"\nexport {name}(): Vec[u32] {{\n    var all = Vec[u32].with_capacity({len(words)})\n"
+    out += "".join(f"    {name}_{n}(edit all)\n" for n in range(len(parts))) + "    all\n}\n"
+    for n, part in enumerate(parts):
+        out += f"\nconst {name.title()}{n}: [u32; {len(part)}] = [\n"
+        for i in range(0, len(part), 12):
+            out += "    " + ", ".join(map(str, part[i:i + 12])) + ("\n" if i + 12 >= len(part) else ",\n")
+        out += f"]\n{name}_{n}(edit all: Vec[u32]) {{ for w in {name.title()}{n} {{ all.push(w) }} }}\n"
+    return out
 
 
 def for_windows(code, kind):
@@ -252,7 +259,7 @@ def write_shaders():
     head += "export const Format: u32 = {}\nexport const Wanted: str = \"SDL.gpu.device.create.shaders.{}\"\n"
     linux = head.format("SPIR-V, for Vulkan", 2, "spirv")
     windows = head.format("DXIL, for Direct3D 12", 8, "dxil")
-    for name, file, kind in (("Vertex", "full.vert", "vs"), ("Fragment", "look.frag", "ps")):
+    for name, file, kind in (("vertex", "full.vert", "vs"), ("fragment", "look.frag", "ps")):
         done = subprocess.run(["glslc", "-O", str(root / "shaders" / file), "-o", "-"], capture_output=True)
         if done.returncode:
             sys.exit(done.stderr.decode())
@@ -297,7 +304,7 @@ def write_letters():
     out = "// Made by tools/make.py: 64 letters from light to dark, next to each other.\n"
     out += f"// Each point says how far it is from the outline. The font is {pathlib.Path(file).stem}.\n"
     out += f"\nexport const Across: u32 = {wide * 64}\nexport const Down: u32 = {high}\n"
-    out += words_of("Points", picture.tobytes())
+    out += words_of("points", picture.tobytes())
     (root / "src/letters.ae").write_text(out)
     print("letters:", "".join(chr(c[1]) for c in chosen))
 
