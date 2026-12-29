@@ -85,6 +85,12 @@ export start_export(move what: Export): Exporter {
     Exporter(move news, move job)
 }
 
+// Ends a film that can't be finished; half of one is of no use.
+give_up(edit film: system.Program, file: str) {
+    film.end()
+    fs.remove(file) catch { _ -> { } }
+}
+
 // Returns the name of the file.
 export export_now(what: Export, say: task.Sender[Progress]): String ! String {
     var r = try engine.open(strong: what.kind != Png)
@@ -93,7 +99,8 @@ export export_now(what: Export, say: task.Sender[Progress]): String ! String {
     if what.kind == Png {
         let p = r.picture(what.l, what.width, what.height, unit) catch { e -> { r.close(); fail move e } }
         r.close()
-        say.send(Progress.Part(0.6)) else { }
+        // Nobody waits for it any more.
+        say.send(Progress.Part(0.6)) else { fail String.from("stopped") }
         if not gpu.save(p.pixels, p.width, p.height, what.file) { fail gpu.problem() }
         return copy what.file
     }
@@ -109,18 +116,20 @@ export export_now(what: Export, say: task.Sender[Progress]): String ! String {
     let count = what.seconds * what.rate
     for n in 0..<count {
         // The frame after the last one would be the first one again.
-        let p = r.picture(what.l, what.width, what.height, unit, round: f32(n) / f32(count), seed: f32(n % 240)) catch { e -> { r.close(); film.end(); fail move e } }
-        if not film.write(p.pixels) { r.close(); film.end(); fail String.from("ffmpeg stopped early. Is there room on the disk?") }
+        let p = r.picture(what.l, what.width, what.height, unit, round: f32(n) / f32(count), seed: f32(n % 240)) catch { e -> { r.close(); give_up(edit film, what.file); fail move e } }
+        if not film.write(p.pixels) { r.close(); give_up(edit film, what.file); fail String.from("ffmpeg stopped early. Is there room on the disk?") }
         if n % 4 == 0 { say.send(Progress.Part(f32(n) / f32(count))) else {
-            // The window was closed, and half a film is of no use.
+            // It was stopped, or the window was closed.
             r.close()
-            film.end()
-            fs.remove(what.file) catch { _ -> { } }
+            give_up(edit film, what.file)
             fail String.from("stopped")
         }
         }
     }
     r.close()
-    if not film.end() { fail String.from("ffmpeg could not write the film") }
+    if not film.end() {
+        fs.remove(what.file) catch { _ -> { } }
+        fail String.from("ffmpeg could not write the film")
+    }
     copy what.file
 }

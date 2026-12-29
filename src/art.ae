@@ -1,4 +1,4 @@
-// Colors, and the signs, which are drawn by hand.
+// Colors, fonts, and the signs, which are drawn by hand.
 import std.ui
 import std.ui.{Rect, Point, Color, Font, rgb}
 
@@ -13,6 +13,12 @@ export const Accent: Color = rgb(0xF3A27E)
 // The three bars of the logo
 export const Bars: [Color; 3] = [rgb(0x2B8CA3), rgb(0xF3A27E), rgb(0xE0503F)]
 export const Alarm: Color = rgb(0xF87171)
+
+// All texts have one of these. `Detail` is for what is only looked at now and then.
+export const Title: Font = Font(size: 15.0, weight: 600)
+export const Strong: Font = Font(size: 12.5, weight: 600)
+export const Normal: Font = Font(size: 12.5)
+export const Detail: Font = Font(size: 11.0)
 
 export type Sign =
     | Studio | Work | Folder | Fold | Dice | Reset | Play | Pause | Share | Save | Out | Undo | Redo

@@ -58,6 +58,8 @@ export open_film(file: str, format: str, width: u32, height: u32, rate: u32): sy
 // ---- Folders
 
 export looks_folder(): String = "{system.data_folder()}/looks"
+// The look that was there when the window closed
+export last_file(): String = "{system.data_folder()}/last.look"
 export photos_folder(): String = "{system.data_folder()}/photos"
 
 // The names of all files in a folder

@@ -62,7 +62,14 @@ export run() ! ui.WindowError {
     let pause = s.key(Space)
     let saved = s.click(1022.0, 33.0)
     let dice = s.click(445.0, 33.0)
+    let reset = s.click(481.0, 33.0)
+    let back = s.click(856.0, 846.0)
     s.click(80.0, 121.0)
+    s.wait(60)
+    let deleted = s.click(458.0, 99.0)
+    let restored = s.click(880.0, 846.0)
+    s.click(458.0, 99.0)
+    let key = s.key(Letter('z'), ctrl: true)
     s.wait(60)
     let again = s.click(300.0, 200.0)
     s.wait(60)
@@ -75,11 +82,20 @@ export run() ! ui.WindowError {
     s.click(720.0, 570.0)
     s.wait(60)
     let film = s.inputs.len
-    // Another one, which is still being made when the window closes
+    // Another one, which is stopped
     s.click(720.0, 570.0)
+    let stopped = s.click(880.0, 570.0)
+    // And one that is still being made when the window closes
+    s.click(720.0, 570.0)
+    s.inputs.push(Input(mouse: s.mouse, closing: true))
+    s.wait(40)
+    let asked = s.inputs.len
+    let stays = s.click(813.0, 494.0)
 
     let count = s.inputs.len
     var a = App.new(app.first_look())
+    a.go_on()
+    var random = app.first_look()
     var (n, bad) = (0usize, 0usize)
     var kept = app.first_look()
     var number: f32 = 0.0
@@ -101,18 +117,30 @@ export run() ! ui.WindowError {
         if n == play { seen = Some(("Animate starts", a.playing)) }
         if n == pause { seen = Some(("Space stops it", not a.playing)) }
         if n == saved { seen = Some(("Save writes a file", files.saved_looks().len == 1)); kept = copy a.want }
-        if n == dice { seen = Some(("the dice make another look", a.want != kept)) }
+        if n == dice { seen = Some(("the dice make another look", a.want != kept)); random = copy a.want }
+        if n == reset { seen = Some(("Reset goes back to the start", a.want == start)) }
+        if n == back { seen = Some(("its Undo button takes that back", a.want == random)) }
+        if n == deleted { seen = Some(("a saved look can be deleted", files.saved_looks().is_empty())) }
+        if n == restored { seen = Some(("its Undo button brings it back", files.saved_looks().len == 1)) }
+        if n == key { seen = Some(("Ctrl+Z brings it back, too", files.saved_looks().len == 1)) }
         if n == again { seen = Some(("a saved look opens as it was", a.want.text() == kept.text())) }
         // However long this computer needs for it. A film counts when it is whole.
         if n == film { for _ in 0..<6000 { if not a.is_exporting() { break }; time.sleep(20.ms) } }
         if n == film { seen =  Some(("a film is exported", not a.is_exporting() and files.names_in(system.films_folder()).any(f => f.ends_with(".webm")))) }
+        if n == stopped { seen = Some(("an export can be stopped", not a.is_exporting())) }
+        if n == asked { seen = Some(("closing during an export asks first", a.is_leaving())) }
+        if n == stays { seen = Some(("and the window can stay open", not a.is_leaving() and a.is_exporting())) }
         if seen is Some(x) { print("{if x.1 { "ok  " } else { "BAD " }} {x.0}"); if not x.1 { bad += 1 } }
         if n == count { a.quit() }
     }
+    let kept_text = fs.read_text(files.last_file()) catch { _ -> String.new() }
+    let same = kept_text == a.want.text()
+    print("{if same { "ok  " } else { "BAD " }} the look is there again next time")
+    if not same { bad += 1 }
     try made.save("{system.pictures_folder()}/check.png")
     let films = files.names_in(system.films_folder()).len
     let one = films == 1
-    print("{if one { "ok  " } else { "BAD " }} closing during an export leaves no half film")
+    print("{if one { "ok  " } else { "BAD " }} closing during an export leaves no half film, and neither does stopping one")
     if not one { print("     there are {films} films instead of 1"); bad += 1 }
     print(if bad == 0 { "all of it works" } else { "{bad} did not work" })
 }

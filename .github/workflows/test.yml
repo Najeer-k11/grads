@@ -34,7 +34,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates curl git clang libc6-dev libsdl3-dev libfreetype-dev libharfbuzz-dev \
-            libfontconfig-dev libfribidi-dev libwayland-dev fonts-noto-core ffmpeg mesa-vulkan-drivers xvfb openbox xdotool imagemagick
+            libfontconfig-dev libfribidi-dev libwayland-dev fonts-noto-core ffmpeg mesa-vulkan-drivers xvfb openbox xdotool imagemagick libglib2.0-bin
       - uses: actions/checkout@v7
         with:
           path: grads

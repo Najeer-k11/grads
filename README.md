@@ -70,13 +70,14 @@ FreeType, HarfBuzz and FriBidi into the program; FriBidi has the LGPL 2.1.
 - PNG up to 8K; MP4, WebM and AV1 up to 4K.
 - Your own photo as the base.
 - Saved looks, which are small text files in `~/.local/share/grads/looks`.
+- It opens with the look that was there when it closed.
 - The title of the window is a part of the app: drag the bars at the top.
 
 | Key | |
 |---|---|
 | Space | animate |
 | R | random look |
-| Ctrl+Z, Ctrl+Shift+Z | undo, redo |
+| Ctrl+Z, Ctrl+Shift+Z | undo, redo; in My work, bring back a deleted look |
 | Ctrl+S, Ctrl+E | save, export |
 | Ctrl+C, Ctrl+V | copy the look as text; paste a look or a photo |
 | Ctrl+O | choose a photo |

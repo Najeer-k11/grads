@@ -14,9 +14,13 @@ import grads.app.App
 import grads.look.Look
 import grads.tour.Tour
 
+read(file: str): Look? {
+    let text = fs.read_text(file) catch { _ -> return None }
+    look.read(text)
+}
+
 load(file: str): Look {
-    let text = fs.read_text(file) catch { _ -> { eprint("can't read {file}"); return app.first_look() } }
-    if look.read(text) is Some(l) { return copy l }
+    if read(file) is Some(l) { return copy l }
     eprint("{file} is not a look")
     app.first_look()
 }
@@ -67,7 +71,12 @@ main() ! ui.WindowError {
         return
     }
 
-    var studio = App.new(if first.is_empty() or measure { app.first_look() } else { load(first) })
+    var studio = App.new(app.first_look())
+    if not measure {
+        studio.go_on()
+        // Undo brings back the look that was there before.
+        if not first.is_empty() { if read(first) is Some(l) { studio.load(copy l) } else { studio.say("This file is not a look") } }
+    }
     var guide = Tour.new()
     try ui.window("Grads", 1440, 900, own_title: true) {
         ui.ask_before_closing()
