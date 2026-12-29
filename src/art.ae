@@ -2,14 +2,16 @@
 import std.ui
 import std.ui.{Rect, Point, Color, Font, rgb}
 
-export const Desk: Color = rgb(0x000000)
-export const Panel: Color = rgb(0x121212)
-export const Raised: Color = rgb(0x1C1C1C)
-export const Field: Color = rgb(0x1A1A1A)
-export const Edge: Color = rgb(0x272727)
-export const Ink: Color = rgb(0xFAFAFA)
-export const Quiet: Color = rgb(0x9A9A9A)
-export const Accent: Color = rgb(0xF97316)
+export const Desk: Color = rgb(0x1A1B1D)
+export const Panel: Color = rgb(0x27282B)
+export const Raised: Color = rgb(0x323438)
+export const Field: Color = rgb(0x1F2023)
+export const Edge: Color = rgb(0x3B3D41)
+export const Ink: Color = rgb(0xF4F0EA)
+export const Quiet: Color = rgb(0xABA8A3)
+export const Accent: Color = rgb(0xF3A27E)
+// The three bars of the logo
+export const Bars: [Color; 3] = [rgb(0x2B8CA3), rgb(0xF3A27E), rgb(0xE0503F)]
 export const Alarm: Color = rgb(0xF87171)
 
 export type Sign =

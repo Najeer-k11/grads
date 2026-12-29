@@ -390,7 +390,7 @@ App has {
         let push = self.lights.of(number + 5000, over and ui.input().held)
         let r = place.inset(push * 1.0)
         let framed = not name.is_empty()
-        if strong { ui.fill(r, art.Ink.mix(ui.White, light).alpha(0.92 + 0.08 * light), radius: 7.0) } else {
+        if strong { ui.fill(r, art.Accent.mix(ui.White, 0.25 * light), radius: 7.0) } else {
             ui.fill(r, art.Raised.mix(ui.White, 0.07 * light).alpha(if framed { 1.0 } else { 0.55 + 0.45 * light }), radius: 7.0)
             ui.outline(r, art.Edge.mix(ui.White, 0.12 * light), radius: 7.0)
         }
@@ -663,7 +663,7 @@ App has {
         let grown = self.lights.of(number + 5000, held)
         let (y, x) = (place.y + place.h / 2.0, place.x + 6.0 + (place.w - 12.0) * part.max(0.0).min(1.0))
         ui.fill(Rect(place.x, y - 1.5, place.w, 3.0), art.Edge.mix(ui.White, 0.06 * light), radius: 1.5)
-        ui.fill(Rect(place.x, y - 1.5, x - place.x, 3.0), art.Ink, radius: 1.5)
+        ui.fill(Rect(place.x, y - 1.5, x - place.x, 3.0), art.Accent, radius: 1.5)
         if grown > 0.0 { ui.circle(Point(x, y), 6.0 + 5.0 * grown, ui.White.alpha(0.13 * grown)) }
         ui.circle(Point(x, y), 5.5 + 0.8 * light, ui.White)
     }
@@ -930,8 +930,8 @@ App has {
         let words = ((t - 0.4) / 0.6).max(0.0)
         // The name of the app
         let c = Point(box.x + 26.0, box.y + 27.0)
-        ui.fill(Rect(c.x - 11.0, c.y - 11.0, 22.0, 22.0), art.Accent, radius: 6.5)
-        for n in 0..<3 { ui.fill(Rect(c.x - 6.5 + f32(n) * 4.8, c.y - 6.0, 3.4, 12.0), ui.White.alpha(1.0 - 0.3 * f32(n)), radius: 1.7) }
+        ui.fill(Rect(c.x - 11.0, c.y - 11.0, 22.0, 22.0), art.Raised, radius: 6.5)
+        for n in 0..<3 { ui.fill(Rect(c.x - 6.5 + f32(n) * 4.8, c.y - 6.0, 3.4, 12.0), art.Bars[n], radius: 1.7) }
         if words > 0.0 { art.at_middle("Grads", c.x + 22.0, c.y, art.Ink.alpha(words), Font(size: 18.0, weight: 600)) }
         var hit = Nobody
         let items = [("Studio", Sign.Studio), ("My work", Sign.Work), ("Exports", Sign.Folder), ("Collapse", Sign.Fold)]
@@ -1121,7 +1121,7 @@ App has {
         let place = Rect(x, y, wide, 38.0)
         let over = on and ui.hovered(place)
         let light = self.lights.of(3300, over)
-        ui.fill(place, (if busy { art.Panel } else { art.Ink.mix(ui.White, light) }).alpha(t), radius: 8.0)
+        ui.fill(place, (if busy { art.Panel } else { art.Accent.mix(ui.White, 0.25 * light) }).alpha(t), radius: 8.0)
         if busy { ui.clip(Rect(place.x, place.y, place.w * self.part.at, place.h)) { ui.fill(place, art.Accent.alpha(t), radius: 8.0) } }
         let text: String = if busy { "{self.part.at * 100.0:.0}%" } else { "Export {Kinds[self.kind]}" }
         ui.draw_label(text, place, (if busy { art.Ink } else { art.Desk }).alpha(t), Strong)
