@@ -90,3 +90,9 @@ GitHub builds both versions for each change. On Linux and on Windows, Grads
 then clicks through itself, exports a film and closes in the middle of another
 one. `tools/title.sh` moves the window by its own title, and
 `tools/window.ps1` opens the real window on Windows.
+
+## License
+
+[MIT](LICENSE). `grads.exe` also contains SDL3 (zlib), FreeType (FTL),
+HarfBuzz (MIT) and FriBidi (LGPL 2.1), which `build-windows.sh` builds from
+their sources.
